@@ -16,6 +16,7 @@ from cactus_orchestrator.crud import (
     select_certificate_for_user,
     select_run_group_for_user,
     select_run_with_run_group_for_user,
+    select_sandbox_run_ids,
     select_user,
 )
 from cactus_orchestrator.filestore import run_zip_exists
@@ -81,7 +82,21 @@ def map_run_to_run_response(
         run_group_id=run.run_group_id,
         warnings=[WarningEntry.from_dict(w) for w in run.warnings] if run.warnings is not None else None,
         certificate_id=run.certificate_id,
+        is_sandbox=run.is_sandbox,
     )
+
+
+async def raise_if_any_sandbox_runs(session: AsyncSession, run_ids: set[int] | None) -> None:
+    """Raises a HTTPException (BAD_REQUEST) if any of run_ids reference a sandbox run (which are never valid for use
+    in compliance)."""
+    if not run_ids:
+        return
+    sandbox_run_ids = await select_sandbox_run_ids(session, run_ids)
+    if sandbox_run_ids:
+        raise HTTPException(
+            status_code=HTTPStatus.BAD_REQUEST,
+            detail=f"Sandbox run(s) {sorted(sandbox_run_ids)} cannot be used for compliance.",
+        )
 
 
 async def map_to_compliance_request_response(request: ComplianceRequest) -> ComplianceRequestResponse:

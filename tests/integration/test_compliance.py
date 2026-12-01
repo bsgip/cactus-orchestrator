@@ -4,15 +4,17 @@ from http import HTTPStatus
 import pytest
 from assertical.asserts.type import assert_list_type
 from assertical.fake.generator import generate_class_instance
+from assertical.fixtures.postgres import generate_async_session
 from cactus_schema.orchestrator import (
     ComplianceRequestRequest,
     ComplianceRequestResponse,
     ComplianceRequestUpdateRequest,
     uri,
 )
+from sqlalchemy import update
 
 from cactus_orchestrator.filestore import save_compliance_finalisation_report
-from cactus_orchestrator.model import AuditChangeType
+from cactus_orchestrator.model import AuditChangeType, Run
 from cactus_orchestrator.settings import get_current_settings
 from tests.utils.audit import assert_audit_logs
 
@@ -150,6 +152,36 @@ async def test_update_compliance_request(client, pg_compliance_config, valid_jwt
     assert res.status_code == HTTPStatus.OK
 
     await assert_audit_logs(pg_compliance_config, [(1, AuditChangeType.COMPLIANCE_REQUEST_UPDATED, [1])])
+
+
+@pytest.mark.parametrize("is_update", [True, False])
+@pytest.mark.asyncio
+async def test_create_update_compliance_request_rejects_sandbox_runs(
+    client, pg_compliance_config, valid_jwt_user1, is_update: bool
+):
+    """Sandbox runs are ineligible for compliance"""
+    async with generate_async_session(pg_compliance_config) as session:
+        await session.execute(update(Run).where(Run.run_id == 3).values(is_sandbox=True))
+        await session.commit()
+
+    if is_update:
+        res = await client.put(
+            uri.ComplianceRequest.format(compliance_request_id=2),
+            headers={"Authorization": f"Bearer {valid_jwt_user1}"},
+            content=ComplianceRequestUpdateRequest(runs={1, 3}).to_json(),
+        )
+    else:
+        request_params = generate_class_instance(ComplianceRequestRequest)
+        request_params.runs = {1, 3}
+        res = await client.post(
+            uri.ComplianceRequestList,
+            headers={"Authorization": f"Bearer {valid_jwt_user1}"},
+            content=request_params.to_json(),
+        )
+
+    assert res.status_code == HTTPStatus.BAD_REQUEST
+    assert "3" in res.text
+    await assert_audit_logs(pg_compliance_config, [])
 
 
 @pytest.mark.parametrize(

@@ -28,10 +28,11 @@ from cactus_schema.runner import RunnerStatus
 from cactus_test_definitions.client import TestProcedureId
 from fastapi.routing import iter_route_contexts
 from httpx import AsyncClient
+from sqlalchemy import update
 
 from cactus_orchestrator.filestore import REPORT_FILE_NAME, save_compliance_finalisation_report
 from cactus_orchestrator.main import generate_app
-from cactus_orchestrator.model import AuditChangeType, User
+from cactus_orchestrator.model import AuditChangeType, Run, User
 from cactus_orchestrator.settings import get_current_settings
 from tests.utils.audit import assert_audit_logs
 from tests.utils.filestore import load_file_store_for_test
@@ -698,6 +699,23 @@ async def test_update_compliance_request(client, pg_compliance_config, valid_jwt
     assert res.status_code == HTTPStatus.OK
 
     await assert_audit_logs(pg_compliance_config, [(4, AuditChangeType.COMPLIANCE_REQUEST_UPDATED, [1])])
+
+
+@pytest.mark.asyncio
+async def test_update_compliance_request_rejects_sandbox_runs(client, pg_compliance_config, valid_jwt_admin1):
+    """Sandbox runs are ineligible for compliance"""
+    async with generate_async_session(pg_compliance_config) as session:
+        await session.execute(update(Run).where(Run.run_id == 3).values(is_sandbox=True))
+        await session.commit()
+
+    res = await client.put(
+        "/admin/compliance_request/2",
+        headers={"Authorization": f"Bearer {valid_jwt_admin1}"},
+        content=ComplianceRequestUpdateRequest(runs={1, 3}).to_json(),
+    )
+
+    assert res.status_code == HTTPStatus.BAD_REQUEST
+    await assert_audit_logs(pg_compliance_config, [])
 
 
 @pytest.mark.parametrize(

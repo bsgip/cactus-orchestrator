@@ -48,7 +48,16 @@ from cactus_orchestrator.filestore import (
     run_report_exists,
     run_zip_exists,
 )
-from cactus_orchestrator.model import AuditChangeType, Certificate, DeployRelease, Run, RunGroup, RunStatus, User
+from cactus_orchestrator.model import (
+    SANDBOX_TEST_PROCEDURE_ID,
+    AuditChangeType,
+    Certificate,
+    DeployRelease,
+    Run,
+    RunGroup,
+    RunStatus,
+    User,
+)
 from cactus_orchestrator.pod.models import generate_dynamic_uri_external_host, generate_static_uri_external_host
 from cactus_orchestrator.settings import get_current_settings
 from tests.utils.audit import assert_audit_logs
@@ -223,6 +232,92 @@ async def test_spawn_teststack_and_init_run_dynamic_uris(
     assert run_response.certificate_id == new_run.certificate_id
 
     await assert_audit_logs(pg_base_config, [(1, AuditChangeType.RUN_CREATED, [response_model.run_id])])
+
+
+@pytest.mark.parametrize("is_started_response", [True, False])
+@pytest.mark.asyncio
+async def test_spawn_teststack_and_init_sandbox_run(
+    client,
+    mocked_pod: MockedPod,
+    pg_base_config,
+    client_cert_pem_bytes,
+    valid_jwt_user1,
+    is_started_response: bool,
+):
+    """Sandbox runs are created from the supplied sandbox_yaml which is forwarded to the runner"""
+    run_group_id = 1
+    sandbox_yaml = "Description: My sandbox test\nCategory: Sandbox\n"
+
+    mocked_pod.init.return_value = generate_class_instance(InitResponseBody, is_started=is_started_response)
+    async with generate_async_session(pg_base_config) as session:
+        run_group = (await session.execute(select(RunGroup).where(RunGroup.run_group_id == run_group_id))).scalar_one()
+        await assign_test_certificate(session, run_group, client_cert_pem_bytes, True)
+        run_group.is_static_uri = False
+        await session.commit()
+
+    # Act
+    req = InitRunRequest(sandbox_yaml=sandbox_yaml)
+    res = await client.post(
+        f"/run_group/{run_group_id}/run", content=req.to_json(), headers={"Authorization": f"Bearer {valid_jwt_user1}"}
+    )
+
+    # Assert
+    assert res.status_code == HTTPStatus.CREATED
+    response_model: InitRunResponse = InitRunResponse.from_json(res.text)
+    assert response_model.playlist_execution_id is None
+    assert response_model.playlist_runs is None
+
+    mocked_pod.create_pod_run.assert_awaited_once()
+    mocked_pod.init.assert_awaited_once()
+    run_request = mocked_pod.init.call_args_list[0].kwargs["run_request"]
+    assert isinstance(run_request, RunRequest)
+    assert run_request.test_definition.test_procedure_id == SANDBOX_TEST_PROCEDURE_ID
+    assert run_request.test_definition.yaml_definition == sandbox_yaml
+    assert run_request.run_id == str(response_model.run_id)
+
+    async with generate_async_session(pg_base_config) as session:
+        new_run = (await session.execute(select(Run).where(Run.run_id == response_model.run_id))).scalar_one()
+        assert new_run.is_sandbox is True
+        assert new_run.testprocedure_id == SANDBOX_TEST_PROCEDURE_ID
+        assert new_run.playlist_execution_id is None
+        assert new_run.run_status == (RunStatus.started if is_started_response else RunStatus.initialised)
+
+    run_response = await _get_playlist_run_response(client, valid_jwt_user1, response_model.run_id)
+    assert run_response.is_sandbox is True
+    assert run_response.test_procedure_id == SANDBOX_TEST_PROCEDURE_ID
+    assert run_response.classes is None
+
+    await assert_audit_logs(pg_base_config, [(1, AuditChangeType.RUN_CREATED, [response_model.run_id])])
+
+
+@pytest.mark.parametrize(
+    "req",
+    [
+        InitRunRequest(sandbox_yaml="abc: 123", test_procedure_id=TestProcedureId.ALL_01),
+        InitRunRequest(sandbox_yaml="abc: 123", test_procedure_ids=[TestProcedureId.ALL_01]),
+        InitRunRequest(sandbox_yaml="abc: 123", start_index=0),
+        InitRunRequest(sandbox_yaml=""),
+        InitRunRequest(sandbox_yaml="  \n "),
+    ],
+)
+@pytest.mark.asyncio
+async def test_spawn_teststack_and_init_sandbox_run_bad_request(
+    client, mocked_pod: MockedPod, pg_base_config, client_cert_pem_bytes, valid_jwt_user1, req: InitRunRequest
+):
+    async with generate_async_session(pg_base_config) as session:
+        run_group = (await session.execute(select(RunGroup).where(RunGroup.run_group_id == 1))).scalar_one()
+        await assign_test_certificate(session, run_group, client_cert_pem_bytes, True)
+        await session.commit()
+
+    res = await client.post(
+        "/run_group/1/run", content=req.to_json(), headers={"Authorization": f"Bearer {valid_jwt_user1}"}
+    )
+
+    assert res.status_code == HTTPStatus.BAD_REQUEST
+    mocked_pod.create_pod_run.assert_not_awaited()
+    mocked_pod.init.assert_not_called()
+    async with generate_async_session(pg_base_config) as session:
+        assert (await session.execute(select(func.count()).select_from(Run).where(Run.is_sandbox))).scalar_one() == 0
 
 
 @pytest.mark.parametrize("is_device_cert, is_started_response", list(product([True, False], [True, False])))
@@ -2090,3 +2185,22 @@ async def test_get_run_list(
         runs = RunResponse.from_json(res.text)
         assert isinstance(runs, list)
         assert len(runs) == expected_run_count
+        assert all(not r.is_sandbox for r in runs)
+
+
+@pytest.mark.asyncio
+async def test_get_run_list_excludes_sandbox_runs(client, pg_base_config, valid_jwt_user1):
+    """Sandbox runs are never eligible for compliance - so they must never be listed as a "passed" run"""
+    res = await client.get("/run?passed=true", headers={"Authorization": f"Bearer {valid_jwt_user1}"})
+    assert res.status_code == HTTPStatus.OK
+    passed_run_ids = {r.run_id for r in RunResponse.from_json(res.text)}
+    assert len(passed_run_ids) > 0
+
+    sandbox_run_id = min(passed_run_ids)
+    async with generate_async_session(pg_base_config) as session:
+        await session.execute(update(Run).where(Run.run_id == sandbox_run_id).values(is_sandbox=True))
+        await session.commit()
+
+    res = await client.get("/run?passed=true", headers={"Authorization": f"Bearer {valid_jwt_user1}"})
+    assert res.status_code == HTTPStatus.OK
+    assert {r.run_id for r in RunResponse.from_json(res.text)} == passed_run_ids - {sandbox_run_id}
