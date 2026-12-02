@@ -15,7 +15,11 @@ from fastapi import APIRouter, Depends, HTTPException, Response
 from fastapi_async_sqlalchemy import db
 from sqlalchemy.exc import NoResultFound
 
-from cactus_orchestrator.api.common import map_to_compliance_request_response, select_user_or_raise
+from cactus_orchestrator.api.common import (
+    map_to_compliance_request_response,
+    raise_if_any_sandbox_runs,
+    select_user_or_raise,
+)
 from cactus_orchestrator.api.pagination import PageParams, build_page
 from cactus_orchestrator.audit import audit_log
 from cactus_orchestrator.auth import AuthPerm, UserContext, jwt_validator
@@ -130,6 +134,7 @@ async def create_compliance_request(
     user_context: Annotated[UserContext, Depends(jwt_validator.verify_jwt_and_check_perms({AuthPerm.user_all}))],
 ) -> ComplianceRequestResponse:
     user = await select_user_or_raise(db.session, user_context)
+    await raise_if_any_sandbox_runs(db.session, body.runs)
 
     request = await insert_compliance_request(
         session=db.session,
@@ -190,6 +195,7 @@ async def update_compliance_request_endpoint(
         for field in dataclasses.fields(body)
         if getattr(body, field.name) is not None
     }
+    await raise_if_any_sandbox_runs(db.session, body.runs)
 
     await update_compliance_request(session=db.session, updated_by=user.user_id, compliance_request=request, **params)
 

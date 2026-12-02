@@ -1,5 +1,5 @@
 from collections import defaultdict
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
@@ -116,6 +116,7 @@ async def insert_run_for_run_group(
     is_device_cert: bool,
     *,
     certificate_id: int | None,
+    is_sandbox: bool = False,
 ) -> Run:
     """certificate_id should be the run group's currently assigned certificate"""
     run = Run(
@@ -125,6 +126,7 @@ async def insert_run_for_run_group(
         run_status=run_status,
         is_device_cert=is_device_cert,
         certificate_id=certificate_id,
+        is_sandbox=is_sandbox,
     )
     session.add(run)
     await session.flush()
@@ -399,6 +401,7 @@ async def select_active_runs_for_user(session: AsyncSession, user_id: int) -> Se
 
 async def select_passed_runs_for_user(session: AsyncSession, user_id: int) -> Sequence[Run]:
     """Fetches all runs for a user (across all RunGroups) that are in a finalised state AND have met all criteria.
+    Sandbox runs are excluded (they are never eligible for compliance).
 
     Will return RunGroup as an include"""
     stmt = (
@@ -407,12 +410,22 @@ async def select_passed_runs_for_user(session: AsyncSession, user_id: int) -> Se
         .where(RunGroup.user_id == user_id)
         .where(Run.run_status.in_(FINALISED_RUN_STATUSES))
         .where(Run.all_criteria_met == True)  # noqa: E712
+        .where(Run.is_sandbox == False)  # noqa: E712
         .options(selectinload(Run.run_group))
         .order_by(Run.run_id.desc())
     )
 
     resp = await session.execute(stmt)
     return resp.scalars().all()
+
+
+async def select_sandbox_run_ids(session: AsyncSession, run_ids: Iterable[int]) -> set[int]:
+    """Returns the subset of run_ids that reference sandbox runs (Run.is_sandbox). Unknown run_ids are ignored."""
+    run_ids = list(run_ids)
+    if not run_ids:
+        return set()
+    resp = await session.execute(select(Run.run_id).where(Run.run_id.in_(run_ids), Run.is_sandbox == True))  # noqa: E712
+    return set(resp.scalars().all())
 
 
 async def select_nonfinalised_runs(session: AsyncSession) -> Sequence[Run]:

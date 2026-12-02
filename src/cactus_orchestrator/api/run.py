@@ -21,6 +21,7 @@ from cactus_schema.orchestrator import (
     ProceedResponse,
     RunArtifactMultipleRequest,
     RunResponse,
+    RunTestProcedureResponse,
     StartRunResponse,
     UpdatePlaylistRequest,
     UpdatePlaylistResponse,
@@ -80,7 +81,15 @@ from cactus_orchestrator.crud import (
 from cactus_orchestrator.filestore import (
     save_run_finalisation,
 )
-from cactus_orchestrator.model import AuditChangeType, Certificate, Run, RunGroup, RunStatus, User
+from cactus_orchestrator.model import (
+    SANDBOX_TEST_PROCEDURE_ID,
+    AuditChangeType,
+    Certificate,
+    Run,
+    RunGroup,
+    RunStatus,
+    User,
+)
 from cactus_orchestrator.pod.manager import create_pod_run, destroy_pod_resources, ensure_images
 from cactus_orchestrator.pod.models import PodPKI, PodResources, PodRoutes
 from cactus_orchestrator.reporting.generate import parse_reporting_data
@@ -92,22 +101,35 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
-def _build_run_request(run: Run, run_group: RunGroup, user: User, cert: Certificate | None) -> RunRequest:
+def _build_run_request(
+    run: Run, run_group: RunGroup, user: User, cert: Certificate | None, sandbox_yaml: str | None = None
+) -> RunRequest:
     """Build the RunRequest for a specific run - used both at init and at each playlist advancement.
 
-    cert must be the Certificate referenced by run.certificate_id (with certificate_pem populated)"""
+    cert must be the Certificate referenced by run.certificate_id (with certificate_pem populated)
+
+    sandbox_yaml must be set (and only set) for sandbox runs (Run.is_sandbox) - it is used as the test definition"""
     if cert is None or run.certificate_id is None:
         raise CactusOrchestratorError(f"Run {run.run_id} has no certificate - cannot build a RunRequest")
     if cert.certificate_id != run.certificate_id:
         raise CactusOrchestratorError(
             f"Run {run.run_id} uses certificate {run.certificate_id} but was given {cert.certificate_id}"
         )
+    if run.is_sandbox != (sandbox_yaml is not None):
+        raise CactusOrchestratorError(
+            f"Run {run.run_id} has is_sandbox={run.is_sandbox} but sandbox_yaml set={sandbox_yaml is not None}"
+        )
     cert_pem = cert.certificate_pem.decode()
-    test_procedure_id = TestProcedureId(run.testprocedure_id)
-    yaml_definition = get_yaml_contents(test_procedure_id)
+    if sandbox_yaml is not None:
+        test_definition = TestDefinition(test_procedure_id=SANDBOX_TEST_PROCEDURE_ID, yaml_definition=sandbox_yaml)
+    else:
+        test_procedure_id = TestProcedureId(run.testprocedure_id)
+        test_definition = TestDefinition(
+            test_procedure_id=test_procedure_id, yaml_definition=get_yaml_contents(test_procedure_id)
+        )
     return RunRequest(
         run_id=str(run.run_id),
-        test_definition=TestDefinition(test_procedure_id=test_procedure_id, yaml_definition=yaml_definition),
+        test_definition=test_definition,
         run_group=RunRequestRunGroup(
             run_group_id=str(run_group.run_group_id),
             name=run_group.name,
@@ -223,9 +245,22 @@ async def spawn_teststack_and_init_run(  # noqa: C901
 
     Supports both single tests and playlists (multiple tests).
     For playlists, all tests share the same teststack and are linked by playlist_execution_id.
+
+    If sandbox_yaml is set - a single "sandbox" run is created (with test procedure id SANDBOX_TEST_PROCEDURE_ID)
+    that will execute the supplied YAML test definition. Sandbox runs are ineligible for compliance.
     """
-    # Normalize input - support both old single test and new playlist format
-    if test.test_procedure_ids:
+    # Normalize input - support sandbox runs, the old single test and new playlist format
+    is_sandbox = test.sandbox_yaml is not None
+    if is_sandbox:
+        if test.test_procedure_id is not None or test.test_procedure_ids is not None or test.start_index is not None:
+            raise HTTPException(
+                HTTPStatus.BAD_REQUEST,
+                detail="sandbox_yaml cannot be combined with test_procedure_id, test_procedure_ids or start_index",
+            )
+        if not test.sandbox_yaml or not test.sandbox_yaml.strip():
+            raise HTTPException(HTTPStatus.BAD_REQUEST, detail="sandbox_yaml cannot be empty")
+        procedure_ids = [SANDBOX_TEST_PROCEDURE_ID]
+    elif test.test_procedure_ids:
         procedure_ids = list(test.test_procedure_ids)
     elif test.test_procedure_id:
         procedure_ids = [test.test_procedure_id]
@@ -301,6 +336,7 @@ async def spawn_teststack_and_init_run(  # noqa: C901
             RunStatus.provisioning,
             cert.is_device_cert,
             certificate_id=cert.certificate_id,
+            is_sandbox=is_sandbox,
         )
         runs = [first_run]
 
@@ -346,7 +382,7 @@ async def spawn_teststack_and_init_run(  # noqa: C901
             base_url=pod_routes.internal_base_url,
             timeout=ClientTimeout(settings.comms_timeout_seconds),
         ) as session:
-            run_request = _build_run_request(first_run, run_group, user, cert)
+            run_request = _build_run_request(first_run, run_group, user, cert, sandbox_yaml=test.sandbox_yaml)
             init_result = await RunnerClient.initialise(session=session, run_request=run_request)
 
     except (CactusOrchestratorError, RunnerClientError) as exc:
@@ -364,7 +400,8 @@ async def spawn_teststack_and_init_run(  # noqa: C901
         user.user_id,
         AuditChangeType.RUN_CREATED,
         [run.run_id for run in runs],
-        f"Created {f'playlist {playlist_execution_id}' if is_playlist else 'run'} in run group {run_group_id}"
+        f"Created {f'playlist {playlist_execution_id}' if is_playlist else 'sandbox run' if is_sandbox else 'run'}"
+        f" in run group {run_group_id}"
         f" for {[str(p) for p in procedure_ids]} using certificate {cert.certificate_id}."
         f" Run {first_run.run_id} is {new_run_status.name}",
     )
@@ -976,6 +1013,60 @@ async def get_run_status(
                 status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
                 detail=f"Unable to connect to run {run.run_id}'s pod to fetch status.",
             ) from err
+
+
+@router.get(uri.RunTestProcedure, status_code=HTTPStatus.OK)
+async def get_run_test_procedure(
+    run_id: int,
+    user_context: Annotated[UserContext, Depends(jwt_validator.verify_jwt_and_check_perms({AuthPerm.user_all}))],
+) -> RunTestProcedureResponse:
+    """Fetches the test procedure (id + YAML definition) that the runner is executing for a currently operating run.
+    For sandbox runs, this will be the user supplied sandbox YAML.
+
+    returns HTTP 200 on success, HTTP 410 if the run has terminated or HTTP 409 if the run isn't the test currently
+    loaded by the runner (eg - an upcoming playlist run)"""
+
+    _, run_group, run = await select_user_run_group_run_or_raise(db.session, user_context, run_id)
+    if run.run_status not in ACTIVE_RUN_STATUSES:
+        raise HTTPException(
+            status_code=HTTPStatus.GONE,
+            detail=f"Run {run_id} has terminated. The test procedure is only available for active runs.",
+        )
+
+    settings = get_current_settings()
+    pod_resources = PodResources.from_run(settings.podman_network, run)
+    pod_routes = PodRoutes.from_run(
+        settings.cactus_fqdn,
+        settings.envoy_prefix,
+        settings.podman_runner_port,
+        pod_resources,
+        run_group,
+        run,
+        dev_localhost_port_base=settings.dev_runner_localhost_port_base,
+    )
+    async with ClientSession(
+        base_url=pod_routes.internal_base_url,
+        timeout=ClientTimeout(settings.comms_timeout_seconds),
+    ) as s:
+        try:
+            test_definition = await RunnerClient.test_definition(s)
+        except Exception as err:
+            logger.error(f"Error fetching test definition for run {run.run_id} @ {pod_routes.internal_base_url}.")
+            raise HTTPException(
+                status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
+                detail=f"Unable to connect to run {run.run_id}'s pod to fetch the test procedure.",
+            ) from err
+
+    # Playlists share a pod - the runner only knows about the test it's currently executing
+    if test_definition.test_procedure_id != run.testprocedure_id:
+        raise HTTPException(
+            status_code=HTTPStatus.CONFLICT,
+            detail=f"Run {run_id} ({run.testprocedure_id}) is not the test procedure currently loaded by the runner.",
+        )
+
+    return RunTestProcedureResponse(
+        test_procedure_id=test_definition.test_procedure_id, yaml_definition=test_definition.yaml_definition
+    )
 
 
 @router.get(uri.RunRequestList, status_code=HTTPStatus.OK)

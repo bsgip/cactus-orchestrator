@@ -1,15 +1,19 @@
 import io
 import zipfile
+from datetime import UTC, datetime
 from itertools import product
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
 from cactus_orchestrator.artifact import (
     EnvoyDbDump,
     RawReportingData,
+    fetch_run_artifact_zip,
     fetch_run_envoy_db,
     fetch_run_reporting_data_json,
 )
+from cactus_orchestrator.model import Run
 from cactus_orchestrator.settings import get_current_settings
 from tests.utils.filestore import load_file_store_for_test
 from tests.utils.runner import create_runner_finalisation_zip
@@ -111,3 +115,35 @@ def test_fetch_run_reporting_data_json_missing(has_finalisation_data):
 
     # Assert
     assert data is None
+
+
+@pytest.mark.parametrize("is_sandbox", [True, False])
+@pytest.mark.asyncio
+async def test_fetch_run_artifact_zip_passes_is_sandbox(reporting_data_json: str, is_sandbox: bool):
+    """The generated PDF report should be styled according to whether the run is a sandbox run"""
+    # Arrange
+    run_id = 456
+    load_file_store_for_test(
+        run_id,
+        create_runner_finalisation_zip(
+            has_finalisation_data=True, reporting_data_version_json=(1, reporting_data_json)
+        ),
+    )
+    run = Run(run_id=run_id, is_sandbox=is_sandbox, created_at=datetime(2026, 1, 1, tzinfo=UTC))
+
+    with (
+        patch("cactus_orchestrator.artifact.generate_pdf_report", new_callable=AsyncMock) as mock_generate,
+        patch("cactus_orchestrator.artifact.select_playlist_position_label", new_callable=AsyncMock) as mock_label,
+        patch("cactus_orchestrator.artifact.select_deploy_release_at", new_callable=AsyncMock) as mock_release,
+    ):
+        mock_generate.return_value = b"%PDF-fake"
+        mock_label.return_value = None
+        mock_release.return_value = None
+
+        # Act
+        result = await fetch_run_artifact_zip(MagicMock(), get_current_settings(), run, force_regenerate=True)
+
+    # Assert
+    assert result is not None
+    mock_generate.assert_awaited_once()
+    assert mock_generate.call_args.kwargs["is_sandbox_run"] is is_sandbox

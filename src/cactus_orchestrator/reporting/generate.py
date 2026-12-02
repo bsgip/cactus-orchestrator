@@ -11,7 +11,10 @@ logger = logging.getLogger(__name__)
 
 
 async def generate_pdf_report_v1(
-    reporting_data: ReportingData_v1, playlist_info: str | None = None, deploy_release_tag: str | None = None
+    reporting_data: ReportingData_v1,
+    playlist_info: str | None = None,
+    deploy_release_tag: str | None = None,
+    is_sandbox_run: bool = False,
 ) -> bytes:
 
     # Unpack the readings: time_period_start is serialised as epoch ms integers by to_json(), so we explicitly convert
@@ -34,6 +37,7 @@ async def generate_pdf_report_v1(
         warnings=reporting_data.warnings,
         playlist_info=playlist_info,
         deploy_release_tag=deploy_release_tag,
+        is_sandbox_run=is_sandbox_run,
     )
 
     return pdf_data
@@ -54,6 +58,7 @@ async def generate_pdf_report(
     raw_reporting_data_version: int,
     playlist_info: str | None = None,
     deploy_release_tag: str | None = None,
+    is_sandbox_run: bool = False,
 ) -> bytes:
     """A pdf run report is generated from `reporting_data` which then returned as a stream of PDF data (raw bytes).
 
@@ -66,6 +71,8 @@ async def generate_pdf_report(
         playlist_info (str | None): "Test N of M" label for playlist runs.
         deploy_release_tag (str | None): the cactus-deploy release tag that was live for this run's pod
             (Run.deploy_release_tag).
+        is_sandbox_run (bool): If True - the report is styled as a sandbox run report (Run.is_sandbox) - distinct
+            title and greyed out banners.
     Returns:
         bytes: the updated zip file data.
     """
@@ -84,7 +91,10 @@ async def generate_pdf_report(
     try:
         if raw_reporting_data_version == 1:
             return await generate_pdf_report_v1(
-                reporting_data=reporting_data, deploy_release_tag=deploy_release_tag, playlist_info=playlist_info
+                reporting_data=reporting_data,
+                deploy_release_tag=deploy_release_tag,
+                playlist_info=playlist_info,
+                is_sandbox_run=is_sandbox_run,
             )
         else:
             raise ValueError(f"Unknown version of reporting data ({raw_reporting_data_version})")

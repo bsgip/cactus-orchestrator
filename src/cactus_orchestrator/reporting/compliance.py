@@ -158,9 +158,10 @@ def determine_class_to_test_procedure_mapping(
 
 
 def determine_compliance_runs(runs: set[Run]) -> dict[str, Run]:
+    """Maps successful runs by their test procedure id. Sandbox runs are never eligible for compliance (and excluded)"""
     compliance_runs = {}
     for run in runs:
-        if run.all_criteria_met:
+        if run.all_criteria_met and not run.is_sandbox:
             compliance_runs[run.testprocedure_id] = run
     return compliance_runs
 

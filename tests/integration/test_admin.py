@@ -3,6 +3,7 @@ import os
 import zipfile
 from collections.abc import Generator
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from http import HTTPStatus
 from unittest.mock import AsyncMock, Mock, patch
 
@@ -24,14 +25,15 @@ from cactus_schema.orchestrator import (
     TestProcedureRunSummaryResponse,
     UserWithRunGroupsResponse,
 )
-from cactus_schema.runner import RunnerStatus
+from cactus_schema.runner import ManualAction, ManualActionLog, RunnerStatus
 from cactus_test_definitions.client import TestProcedureId
 from fastapi.routing import iter_route_contexts
 from httpx import AsyncClient
+from sqlalchemy import update
 
 from cactus_orchestrator.filestore import REPORT_FILE_NAME, save_compliance_finalisation_report
 from cactus_orchestrator.main import generate_app
-from cactus_orchestrator.model import AuditChangeType, User
+from cactus_orchestrator.model import AuditChangeType, Run, User
 from cactus_orchestrator.settings import get_current_settings
 from tests.utils.audit import assert_audit_logs
 from tests.utils.filestore import load_file_store_for_test
@@ -335,7 +337,19 @@ async def test_admin_get_run_status(
     """Does fetching the run status work under success conditions"""
 
     # Act
-    status_response_data = generate_class_instance(RunnerStatus, generate_relationships=True, step_status={})
+    status_response_data = generate_class_instance(
+        RunnerStatus,
+        generate_relationships=True,
+        step_status={},
+        # assertical can't generate ManualAction.parameters (dict[str, Any]) so this is set explicitly
+        manual_action_history=[
+            ManualActionLog(
+                action=ManualAction(action_id="enable-steps", parameters={"steps": ["a"], "flag": True}),
+                executed_at=datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC),
+                error=None,
+            )
+        ],
+    )
     mocked_pod.status.return_value = status_response_data
 
     res = await client.get(f"/admin/run/{run_id}/status", headers={"Authorization": f"Bearer {valid_jwt_admin1}"})
@@ -698,6 +712,23 @@ async def test_update_compliance_request(client, pg_compliance_config, valid_jwt
     assert res.status_code == HTTPStatus.OK
 
     await assert_audit_logs(pg_compliance_config, [(4, AuditChangeType.COMPLIANCE_REQUEST_UPDATED, [1])])
+
+
+@pytest.mark.asyncio
+async def test_update_compliance_request_rejects_sandbox_runs(client, pg_compliance_config, valid_jwt_admin1):
+    """Sandbox runs are ineligible for compliance"""
+    async with generate_async_session(pg_compliance_config) as session:
+        await session.execute(update(Run).where(Run.run_id == 3).values(is_sandbox=True))
+        await session.commit()
+
+    res = await client.put(
+        "/admin/compliance_request/2",
+        headers={"Authorization": f"Bearer {valid_jwt_admin1}"},
+        content=ComplianceRequestUpdateRequest(runs={1, 3}).to_json(),
+    )
+
+    assert res.status_code == HTTPStatus.BAD_REQUEST
+    await assert_audit_logs(pg_compliance_config, [])
 
 
 @pytest.mark.parametrize(

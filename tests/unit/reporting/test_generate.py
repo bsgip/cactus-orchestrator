@@ -201,3 +201,20 @@ async def test_generate_pdf_report(reporting_data_json: str, reporting_data_vers
         raw_reporting_data_version=reporting_data_version,
     )
     assert_pdf_file(pdf_data)
+
+
+@pytest.mark.parametrize("is_sandbox_run", [True, False])
+@pytest.mark.asyncio
+async def test_generate_pdf_report_sandbox_title(
+    reporting_data_json: str, reporting_data_version: int, is_sandbox_run: bool
+):
+    pdf_data = await generate_pdf_report(
+        raw_reporting_data=reporting_data_json,
+        raw_reporting_data_version=reporting_data_version,
+        is_sandbox_run=is_sandbox_run,
+    )
+    assert_pdf_file(pdf_data)
+
+    # The document metadata title is stored uncompressed in the PDF Info dictionary
+    assert (b"(CSIP-AUS Sandbox Test)" in pdf_data) is is_sandbox_run
+    assert (b"(CSIP-AUS Client Test Procedure)" in pdf_data) is not is_sandbox_run
