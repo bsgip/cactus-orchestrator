@@ -17,6 +17,7 @@ from cactus_orchestrator.api import (
     procedure_router,
     run_group_router,
     run_router,
+    sandbox_router,
     user_router,
 )
 from cactus_orchestrator.settings import CactusOrchestratorSettings, get_current_settings
@@ -47,6 +48,7 @@ def generate_app(new_main_settings: CactusOrchestratorSettings) -> FastAPI:
     app.include_router(certificate_router)
     app.include_router(run_router)
     app.include_router(run_group_router)
+    app.include_router(sandbox_router)
     app.include_router(procedure_router)
     app.include_router(config_router)
     app.include_router(deploy_release_router)

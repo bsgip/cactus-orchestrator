@@ -31,6 +31,8 @@ from cactus_schema.orchestrator import (
 )
 from cactus_schema.runner import (
     InitResponseBody,
+    ManualAction,
+    ManualActionLog,
     RequestData,
     RequestList,
     RunnerStatus,
@@ -1119,7 +1121,19 @@ async def test_get_run_status(mocked_pod, client, pg_base_config, valid_jwt_user
     """Does fetching the run status work under success conditions"""
 
     # Act
-    status_response_data = generate_class_instance(RunnerStatus, generate_relationships=True, step_status={})
+    status_response_data = generate_class_instance(
+        RunnerStatus,
+        generate_relationships=True,
+        step_status={},
+        # assertical can't generate ManualAction.parameters (dict[str, Any]) so this is set explicitly
+        manual_action_history=[
+            ManualActionLog(
+                action=ManualAction(action_id="enable-steps", parameters={"steps": ["a"], "flag": True}),
+                executed_at=datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC),
+                error=None,
+            )
+        ],
+    )
     mocked_pod.status.return_value = status_response_data
 
     res = await client.get(f"run/{run_id}/status", headers={"Authorization": f"Bearer {valid_jwt_user1}"})

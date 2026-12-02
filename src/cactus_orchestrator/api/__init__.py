@@ -6,6 +6,7 @@ from cactus_orchestrator.api.deploy_release import router as deploy_release_rout
 from cactus_orchestrator.api.procedure import router as procedure_router  # noqa: F401
 from cactus_orchestrator.api.run import router as run_router  # noqa: F401
 from cactus_orchestrator.api.run_group import router as run_group_router  # noqa: F401
+from cactus_orchestrator.api.sandbox import router as sandbox_router  # noqa: F401
 from cactus_orchestrator.api.user import router as user_router  # noqa: F401
 
 # TODO: rip out controller layer from route handlers into separate modules

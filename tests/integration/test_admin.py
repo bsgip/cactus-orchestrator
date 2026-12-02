@@ -3,6 +3,7 @@ import os
 import zipfile
 from collections.abc import Generator
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from http import HTTPStatus
 from unittest.mock import AsyncMock, Mock, patch
 
@@ -24,7 +25,7 @@ from cactus_schema.orchestrator import (
     TestProcedureRunSummaryResponse,
     UserWithRunGroupsResponse,
 )
-from cactus_schema.runner import RunnerStatus
+from cactus_schema.runner import ManualAction, ManualActionLog, RunnerStatus
 from cactus_test_definitions.client import TestProcedureId
 from fastapi.routing import iter_route_contexts
 from httpx import AsyncClient
@@ -336,7 +337,19 @@ async def test_admin_get_run_status(
     """Does fetching the run status work under success conditions"""
 
     # Act
-    status_response_data = generate_class_instance(RunnerStatus, generate_relationships=True, step_status={})
+    status_response_data = generate_class_instance(
+        RunnerStatus,
+        generate_relationships=True,
+        step_status={},
+        # assertical can't generate ManualAction.parameters (dict[str, Any]) so this is set explicitly
+        manual_action_history=[
+            ManualActionLog(
+                action=ManualAction(action_id="enable-steps", parameters={"steps": ["a"], "flag": True}),
+                executed_at=datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC),
+                error=None,
+            )
+        ],
+    )
     mocked_pod.status.return_value = status_response_data
 
     res = await client.get(f"/admin/run/{run_id}/status", headers={"Authorization": f"Bearer {valid_jwt_admin1}"})
