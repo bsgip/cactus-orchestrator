@@ -34,14 +34,19 @@ from envoy_schema.server.schema.sep2.types import (
     RoleFlagsType,
     UomType,
 )
+from reportlab.platypus import Paragraph
 
 from cactus_orchestrator.reporting.run_reporting import (
     DOCUMENT_TITLE,
     HIGHLIGHT_COLOR,
+    MAX_XSD_ERROR_ROWS,
     SANDBOX_DOCUMENT_TITLE,
     SANDBOX_HIGHLIGHT_COLOR,
     device_category_to_string,
     first_page_template,
+    generate_xsd_errors_section,
+    get_stylesheet,
+    group_xsd_errors,
     later_pages_template,
     pdf_report_as_bytes,
     validate_cell,
@@ -257,6 +262,67 @@ def test_pdf_report_as_bytes_doesnt_raise_exception_for_large_amount_of_validati
     # There should be not exceptions raised due to Flowables being too large
 
 
+def xsd_request(request_id: int, path: str, body_xml_errors: list[str], method=http.HTTPMethod.PUT) -> RequestEntry:
+    return generate_class_instance(
+        RequestEntry, request_id=request_id, path=path, method=method, body_xml_errors=body_xml_errors
+    )
+
+
+NOT_EXPECTED = "Element '{urn:ieee:std:2030.5:ns}setMaxChargeRateW': This element is not expected."
+NOT_INT16 = "Element '{urn:ieee:std:2030.5:ns}value': '40000' is not a valid value of the atomic type 'Int16'."
+
+
+def test_group_xsd_errors():
+    requests = [
+        xsd_request(16, "/edev/1/der/1/derg", [f"10: {NOT_EXPECTED}"]),
+        xsd_request(30, "/mup/1", [f"7: {NOT_INT16}"], method=http.HTTPMethod.POST),
+        xsd_request(81, "/edev/1/der/1/derg", [f"12: {NOT_EXPECTED}", f"14: {NOT_EXPECTED}"]),
+        xsd_request(82, "/dcap", [], method=http.HTTPMethod.GET),
+    ]
+
+    groups = group_xsd_errors(requests)
+
+    # Line prefix and sep2 namespace dropped, so the different lines group together, most frequent first
+    assert list(groups.keys()) == [
+        "Element 'setMaxChargeRateW': This element is not expected.",
+        "Element 'value': '40000' is not a valid value of the atomic type 'Int16'.",
+    ]
+    # A request repeating the same error is counted once
+    assert [r.request_id for r in groups["Element 'setMaxChargeRateW': This element is not expected."]] == [16, 81]
+
+
+def test_group_xsd_errors_no_errors():
+    assert group_xsd_errors([xsd_request(1, "/dcap", [], method=http.HTTPMethod.GET)]) == {}
+    assert generate_xsd_errors_section([], get_stylesheet()) == []
+
+
+def test_pdf_report_with_xsd_errors():
+    """Covers more distinct errors than rows, more endpoints than are listed, and markup characters in a message"""
+    requests = [xsd_request(i, f"/mup/{i}", [f"3: {NOT_INT16}"], method=http.HTTPMethod.POST) for i in range(5)]
+    requests += [
+        xsd_request(10 + i, "/edev/1/der/1/derg", [f"{i}: Error number {i}"]) for i in range(MAX_XSD_ERROR_ROWS)
+    ]
+    requests.append(
+        xsd_request(
+            50, "/edev/1/der/1/derg", ["The provided body '<?xml version=\"1.0\" & <DER'... does NOT parse as XML"]
+        )
+    )
+    requests.append(xsd_request(51, "/dcap", [], method=http.HTTPMethod.GET))
+
+    elements = generate_xsd_errors_section(requests, get_stylesheet())
+    assert any(isinstance(e, Paragraph) and e.text == "2 further distinct XSD errors not shown." for e in elements)
+
+    report = pdf_report_as_bytes(
+        runner_state=runner_state(request_history=requests),
+        check_results={**check_results(), "all-requests-xsd-valid": CheckResult(False, "Detected xsd errors")},
+        readings={},
+        reading_counts={},
+        sites=[],
+        timeline=None,
+    )
+    assert len(report) > 0
+
+
 @pytest.mark.parametrize(
     "device_category,expected",
     [
@@ -339,7 +405,7 @@ def test_pdf_report_char_overflow():
     long_desc = " ".join(random.choices(words, k=80))
 
     state = runner_state(
-        request_history=[generate_class_instance(RequestEntry, body_xml_errors=long_desc) for _ in range(3)],
+        request_history=[generate_class_instance(RequestEntry, body_xml_errors=[long_desc]) for _ in range(3)],
         client_interactions=client_interactions(),
         witness_testing=True,
         num_requests=3,

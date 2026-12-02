@@ -1,9 +1,12 @@
 import io
 import logging
+import re
+from collections import Counter, defaultdict
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from enum import IntFlag
 from functools import partial
+from html import escape
 from http import HTTPStatus
 from typing import cast
 
@@ -134,6 +137,13 @@ MAX_CONTENT_WIDTH = PAGE_WIDTH - 2 * MARGIN
 
 # The maximum length of a string that can appear in a single table cell
 MAX_CELL_LENGTH_CHARS = 500
+
+# XSD errors are "<xml line>: <lxml message>". The line varies by body, so it's dropped when grouping identical errors.
+# The sep2 namespace is dropped too (it's about half of a typical message); other namespaces are kept.
+XSD_ERROR_LINE_PREFIX = re.compile(r"^\d+: ")
+SEP2_NAMESPACE = "{urn:ieee:std:2030.5:ns}"
+MAX_XSD_ERROR_ROWS = 10
+MAX_XSD_ERROR_ENDPOINTS = 3
 
 DOCUMENT_TITLE = "CSIP-AUS Client Test Procedure"
 SANDBOX_DOCUMENT_TITLE = "CSIP-AUS Sandbox Test"
@@ -646,16 +656,6 @@ def get_requests_with_errors(runner_state: RunnerState) -> dict[int, RequestEntr
     }
 
 
-def get_requests_with_validation_errors(
-    runner_state: RunnerState,
-) -> dict[int, RequestEntry]:
-    return {
-        index: request_entry
-        for index, request_entry in enumerate(runner_state.request_history)
-        if len(request_entry.body_xml_errors) > 0
-    }
-
-
 def generate_requests_with_errors_table(requests_with_errors: dict[int, RequestEntry], stylesheet: StyleSheet) -> Table:
     data = [
         [
@@ -681,31 +681,70 @@ def generate_requests_with_errors_table(requests_with_errors: dict[int, RequestE
     return table
 
 
-def generate_requests_with_validation_errors_table(
-    requests_with_validation_errors: dict[int, RequestEntry], stylesheet: StyleSheet
+def group_xsd_errors(request_history: list[RequestEntry]) -> dict[str, list[RequestEntry]]:
+    """Groups requests by XSD error message (line prefix and sep2 namespace removed), most frequent first"""
+    groups: dict[str, list[RequestEntry]] = defaultdict(list)
+    for request_entry in request_history:
+        messages = dict.fromkeys(
+            XSD_ERROR_LINE_PREFIX.sub("", error).replace(SEP2_NAMESPACE, "") for error in request_entry.body_xml_errors
+        )
+        for message in messages:
+            groups[message].append(request_entry)
+    return dict(sorted(groups.items(), key=lambda item: len(item[1]), reverse=True))
+
+
+def generate_xsd_errors_table(
+    request_history: list[RequestEntry], xsd_errors: dict[str, list[RequestEntry]], stylesheet: StyleSheet
 ) -> Table:
-    data = []
-    for i, req in requests_with_validation_errors.items():
-        request_description = f"{str(req.method)} {req.path} {req.status}"
-        validation_errors = "\n".join(req.body_xml_errors)
+    endpoint_totals = Counter((r.method, r.path) for r in request_history)
 
-        # Limit to a reasonable size the validation error information
-        if len(validation_errors) > stylesheet.max_cell_length_chars:
-            validation_errors = validation_errors[: stylesheet.max_cell_length_chars] + stylesheet.truncation_marker
+    data: list[list] = [["XSD Error", "Endpoint (failing/total)", "Requests", "Request #"]]
+    for message, requests in list(xsd_errors.items())[:MAX_XSD_ERROR_ROWS]:
+        if len(message) > stylesheet.max_cell_length_chars:
+            message = message[: stylesheet.max_cell_length_chars] + stylesheet.truncation_marker
 
+        endpoint_failures = Counter((r.method, r.path) for r in requests)
+        endpoints = [
+            f"{method} {path} ({count}/{endpoint_totals[(method, path)]})"
+            for (method, path), count in endpoint_failures.most_common(MAX_XSD_ERROR_ENDPOINTS)
+        ]
+        if len(endpoint_failures) > MAX_XSD_ERROR_ENDPOINTS:
+            endpoints.append(f"+{len(endpoint_failures) - MAX_XSD_ERROR_ENDPOINTS} more")
+
+        request_ids = [r.request_id for r in requests]
+        first_id, last_id = min(request_ids), max(request_ids)
         data.append(
             [
-                i,
-                request_description,
-                Paragraph(validation_errors),
+                Paragraph(escape(message, quote=False)),
+                Paragraph("<br/>".join(escape(endpoint, quote=False) for endpoint in endpoints)),
+                len(requests),
+                Paragraph(f"#{first_id}" if first_id == last_id else f"#{first_id} to #{last_id}"),
             ]
         )
 
-    data.insert(0, ["", "", "Validation Errors"])
-    column_widths = [int(fraction * stylesheet.table_width) for fraction in [0.2, 0.2, 0.6]]
+    column_widths = [int(fraction * stylesheet.table_width) for fraction in [0.5, 0.26, 0.1, 0.14]]
     table = Table(data, colWidths=column_widths)
     table.setStyle(stylesheet.table)
     return table
+
+
+def generate_xsd_errors_section(request_history: list[RequestEntry], stylesheet: StyleSheet) -> list[Flowable]:
+    xsd_errors = group_xsd_errors(request_history)
+    if not xsd_errors:
+        return []
+
+    elements: list[Flowable] = [
+        Paragraph("XSD Validation Errors", stylesheet.subheading),
+        Paragraph(
+            "Identical errors are grouped. Request numbers match the files in the requests folder of the artifact zip."
+        ),
+        stylesheet.spacer,
+        generate_xsd_errors_table(request_history=request_history, xsd_errors=xsd_errors, stylesheet=stylesheet),
+    ]
+    if len(xsd_errors) > MAX_XSD_ERROR_ROWS:
+        elements.append(Paragraph(f"{len(xsd_errors) - MAX_XSD_ERROR_ROWS} further distinct XSD errors not shown."))
+    elements.append(stylesheet.spacer)
+    return elements
 
 
 def get_non_null_attributes(obj: object, attributes_to_include: list[str]) -> list[str]:
@@ -1852,6 +1891,9 @@ def generate_page_elements(
             stylesheet=stylesheet,
             requires_witness_testing=requires_witness_testing,
         )
+    )
+    page_elements.extend(
+        generate_xsd_errors_section(request_history=runner_state.request_history, stylesheet=stylesheet)
     )
 
     # Timeline Section
