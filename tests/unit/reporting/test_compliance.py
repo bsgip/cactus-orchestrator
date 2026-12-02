@@ -2,7 +2,7 @@ import pytest
 from assertical.fake.generator import generate_class_instance
 
 from cactus_orchestrator.model import ComplianceRequest, ComplianceRequestClass, ComplianceRequestRun, Run
-from cactus_orchestrator.reporting.compliance import determine_compliance, is_compliant
+from cactus_orchestrator.reporting.compliance import determine_compliance, determine_compliance_runs, is_compliant
 
 
 @pytest.mark.parametrize(
@@ -138,3 +138,17 @@ def test_determine_compliance():
     assert classes == expected_classes
     assert excluded_classes == expected_excluded_classes
     assert compliance_runs == expected_compliance_runs
+
+
+def test_determine_compliance_runs_excludes_sandbox():
+    passed = generate_class_instance(
+        Run, seed=1, testprocedure_id="ALL-01", all_criteria_met=True, is_sandbox=False, warnings=None
+    )
+    failed = generate_class_instance(
+        Run, seed=2, testprocedure_id="ALL-02", all_criteria_met=False, is_sandbox=False, warnings=None
+    )
+    sandbox = generate_class_instance(
+        Run, seed=3, testprocedure_id="ALL-03", all_criteria_met=True, is_sandbox=True, warnings=None
+    )
+
+    assert determine_compliance_runs({passed, failed, sandbox}) == {"ALL-01": passed}

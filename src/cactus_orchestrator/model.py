@@ -12,6 +12,7 @@ from sqlalchemy import (
     String,
     UniqueConstraint,
     desc,
+    false,
     func,
 )
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
@@ -142,6 +143,9 @@ class RunGroup(Base):
     )
 
 
+SANDBOX_TEST_PROCEDURE_ID = "SANDBOX"  # Run.testprocedure_id for all sandbox runs (see Run.is_sandbox)
+
+
 class RunStatus(IntEnum):
     initialised = auto()
     started = auto()
@@ -208,6 +212,11 @@ class Run(Base):
         String, nullable=True, index=True
     )  # UUID linking runs in the same playlist execution
     playlist_order: Mapped[int | None] = mapped_column(Integer, nullable=True)  # 0-based order within the playlist
+
+    is_sandbox: Mapped[bool] = mapped_column(
+        BOOLEAN, nullable=False, default=False, server_default=false()
+    )  # If True - this is a "sandbox" run (testprocedure_id = SANDBOX_TEST_PROCEDURE_ID) using a user supplied test
+    # definition. Sandbox runs are NOT valid for use in compliance.
 
     run_group: Mapped["RunGroup"] = relationship(lazy="raise")
 

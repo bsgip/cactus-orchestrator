@@ -2,6 +2,7 @@ import http
 import random
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from unittest.mock import MagicMock
 
 import pandas as pd
 import pytest
@@ -22,6 +23,7 @@ from cactus_runner.models import (
 )
 from cactus_runner.models import Site as CactusRunnerSite
 from cactus_schema.runner import ClientInteraction, ClientInteractionType, RequestEntry, WarningEntry
+from cactus_test_definitions import CSIPAusVersion
 from cactus_test_definitions.client import TestProcedureId, get_test_procedure
 from envoy.server.model.site_reading import SiteReading
 from envoy_schema.server.schema.sep2.types import (
@@ -35,11 +37,17 @@ from envoy_schema.server.schema.sep2.types import (
 from reportlab.platypus import Paragraph
 
 from cactus_orchestrator.reporting.run_reporting import (
+    DOCUMENT_TITLE,
+    HIGHLIGHT_COLOR,
     MAX_XSD_ERROR_ROWS,
+    SANDBOX_DOCUMENT_TITLE,
+    SANDBOX_HIGHLIGHT_COLOR,
     device_category_to_string,
+    first_page_template,
     generate_xsd_errors_section,
     get_stylesheet,
     group_xsd_errors,
+    later_pages_template,
     pdf_report_as_bytes,
     validate_cell,
     validate_reading_duration,
@@ -659,3 +667,44 @@ def _create_reading(seed: int, time_period_seconds: int | None) -> dict:
         time_period_start=BASIS + timedelta(seconds=seed * 60),
         time_period_seconds=time_period_seconds,
     ).__dict__
+
+
+@pytest.mark.parametrize(
+    "is_sandbox_run, expected_title, expected_color",
+    [
+        (True, SANDBOX_DOCUMENT_TITLE, SANDBOX_HIGHLIGHT_COLOR),
+        (False, DOCUMENT_TITLE, HIGHLIGHT_COLOR),
+    ],
+)
+def test_page_templates_sandbox_aware(is_sandbox_run: bool, expected_title: str, expected_color):
+    unexpected_color = HIGHLIGHT_COLOR if is_sandbox_run else SANDBOX_HIGHLIGHT_COLOR
+
+    # First page - banner + footer + title
+    canvas = MagicMock()
+    first_page_template(
+        canvas,
+        MagicMock(page=1),
+        test_procedure_name="ALL-01",
+        test_run_id="123",
+        csip_aus_version=CSIPAusVersion.RELEASE_1_2,
+        deploy_release_tag=None,
+        is_sandbox_run=is_sandbox_run,
+    )
+    fill_colors = [c.args[0] for c in canvas.setFillColor.call_args_list]
+    assert fill_colors.count(expected_color) == 2  # banner + footer
+    assert unexpected_color not in fill_colors
+    assert expected_title in [c.args[2] for c in canvas.drawString.call_args_list]
+
+    # Later pages - footer only
+    canvas = MagicMock()
+    later_pages_template(
+        canvas, MagicMock(page=2), test_procedure_name="ALL-01", test_run_id="123", is_sandbox_run=is_sandbox_run
+    )
+    fill_colors = [c.args[0] for c in canvas.setFillColor.call_args_list]
+    assert fill_colors.count(expected_color) == 1
+    assert unexpected_color not in fill_colors
+
+
+def test_sandbox_banner_color_differs():
+    assert SANDBOX_HIGHLIGHT_COLOR != HIGHLIGHT_COLOR
+    assert SANDBOX_DOCUMENT_TITLE != DOCUMENT_TITLE

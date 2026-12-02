@@ -31,6 +31,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from cactus_orchestrator.api.common import (
     map_run_to_run_response,
     map_to_compliance_request_response,
+    raise_if_any_sandbox_runs,
     select_user_or_raise,
     select_user_run_group_or_raise,
     select_user_run_group_run_or_raise,
@@ -687,6 +688,7 @@ async def admin_update_compliance_request(
         for field in dataclasses.fields(body)
         if getattr(body, field.name) is not None
     }
+    await raise_if_any_sandbox_runs(db.session, body.runs)
 
     await update_compliance_request(session=db.session, updated_by=updated_by, compliance_request=request, **params)
 
