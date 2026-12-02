@@ -6,9 +6,9 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from enum import IntFlag
 from functools import partial
+from html import escape
 from http import HTTPStatus
 from typing import cast
-from xml.sax.saxutils import escape
 
 import pandas as pd
 import PIL.Image as PilImage
@@ -715,8 +715,8 @@ def generate_xsd_errors_table(
         first_id, last_id = min(request_ids), max(request_ids)
         data.append(
             [
-                Paragraph(escape(message)),
-                Paragraph("<br/>".join(escape(endpoint) for endpoint in endpoints)),
+                Paragraph(escape(message, quote=False)),
+                Paragraph("<br/>".join(escape(endpoint, quote=False) for endpoint in endpoints)),
                 len(requests),
                 Paragraph(f"#{first_id}" if first_id == last_id else f"#{first_id} to #{last_id}"),
             ]
