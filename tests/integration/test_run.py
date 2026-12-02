@@ -24,6 +24,7 @@ from cactus_schema.orchestrator import (
     ProceedResponse,
     RunGroupCertificateAssignRequest,
     RunResponse,
+    RunTestProcedureResponse,
     StartRunResponse,
     UpdatePlaylistRequest,
     UpdatePlaylistResponse,
@@ -34,6 +35,7 @@ from cactus_schema.runner import (
     RequestList,
     RunnerStatus,
     RunRequest,
+    TestDefinition,
     WarningEntry,
 )
 from cactus_test_definitions.client import TestProcedureId
@@ -86,6 +88,7 @@ class MockedPod:
     list_requests: Mock
     get_request: Mock
     proceed: Mock
+    test_definition: Mock
 
 
 @pytest.fixture
@@ -106,6 +109,7 @@ def mocked_pod() -> Generator[MockedPod, None, None]:
         patch("cactus_orchestrator.api.run.RunnerClient.list_requests") as list_requests,
         patch("cactus_orchestrator.api.run.RunnerClient.get_request") as get_request,
         patch("cactus_orchestrator.api.run.RunnerClient.proceed") as proceed,
+        patch("cactus_orchestrator.api.run.RunnerClient.test_definition") as test_definition,
     ):
         # create_pod_run returns pod_name
         async def create_pod_run_side_effect(podman_socket: str, images, resources, routes, pki=None, log_driver=None):
@@ -127,6 +131,7 @@ def mocked_pod() -> Generator[MockedPod, None, None]:
             list_requests=list_requests,
             get_request=get_request,
             proceed=proceed,
+            test_definition=test_definition,
         )
 
 
@@ -1127,6 +1132,67 @@ async def test_get_run_status(mocked_pod, client, pg_base_config, valid_jwt_user
         mocked_pod.status.assert_called_once()
     else:
         mocked_pod.status.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "run_id, runner_test_procedure_id, expected_status",
+    [
+        (1, "ALL-01", HTTPStatus.OK),
+        (8, "ALL-05", HTTPStatus.OK),
+        (8, "ALL-01", HTTPStatus.CONFLICT),  # eg - upcoming playlist run - runner is executing a different test
+        (2, "ALL-01", HTTPStatus.GONE),
+        (6, "GEN-02", HTTPStatus.NOT_FOUND),  # Belongs to another user
+        (99, "ALL-01", HTTPStatus.NOT_FOUND),
+    ],
+)
+@pytest.mark.asyncio
+async def test_get_run_test_procedure(
+    mocked_pod, client, pg_base_config, valid_jwt_user1, run_id, runner_test_procedure_id, expected_status
+):
+    mocked_pod.test_definition.return_value = TestDefinition(
+        test_procedure_id=runner_test_procedure_id, yaml_definition="Description: abc\n"
+    )
+
+    res = await client.get(f"run/{run_id}/test_procedure", headers={"Authorization": f"Bearer {valid_jwt_user1}"})
+
+    assert res.status_code == expected_status
+    if expected_status == HTTPStatus.OK:
+        assert RunTestProcedureResponse.from_json(res.text) == RunTestProcedureResponse(
+            test_procedure_id=runner_test_procedure_id, yaml_definition="Description: abc\n"
+        )
+    if expected_status in (HTTPStatus.OK, HTTPStatus.CONFLICT):
+        mocked_pod.test_definition.assert_awaited_once()
+    else:
+        mocked_pod.test_definition.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_get_run_test_procedure_sandbox(mocked_pod, client, pg_base_config, valid_jwt_user1):
+    """Sandbox runs report the user supplied YAML (as held by the runner)"""
+    async with generate_async_session(pg_base_config) as session:
+        await session.execute(
+            update(Run).where(Run.run_id == 1).values(is_sandbox=True, testprocedure_id=SANDBOX_TEST_PROCEDURE_ID)
+        )
+        await session.commit()
+    mocked_pod.test_definition.return_value = TestDefinition(
+        test_procedure_id=SANDBOX_TEST_PROCEDURE_ID, yaml_definition="my: sandbox"
+    )
+
+    res = await client.get("run/1/test_procedure", headers={"Authorization": f"Bearer {valid_jwt_user1}"})
+
+    assert res.status_code == HTTPStatus.OK
+    assert RunTestProcedureResponse.from_json(res.text) == RunTestProcedureResponse(
+        test_procedure_id=SANDBOX_TEST_PROCEDURE_ID, yaml_definition="my: sandbox"
+    )
+
+
+@pytest.mark.asyncio
+async def test_get_run_test_procedure_runner_error(mocked_pod, client, pg_base_config, valid_jwt_user1):
+    mocked_pod.test_definition.side_effect = RunnerClientError("boom")
+
+    res = await client.get("run/1/test_procedure", headers={"Authorization": f"Bearer {valid_jwt_user1}"})
+
+    assert res.status_code == HTTPStatus.INTERNAL_SERVER_ERROR
 
 
 @pytest.mark.parametrize(

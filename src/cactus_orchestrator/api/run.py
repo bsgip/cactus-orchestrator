@@ -21,6 +21,7 @@ from cactus_schema.orchestrator import (
     ProceedResponse,
     RunArtifactMultipleRequest,
     RunResponse,
+    RunTestProcedureResponse,
     StartRunResponse,
     UpdatePlaylistRequest,
     UpdatePlaylistResponse,
@@ -1012,6 +1013,60 @@ async def get_run_status(
                 status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
                 detail=f"Unable to connect to run {run.run_id}'s pod to fetch status.",
             ) from err
+
+
+@router.get(uri.RunTestProcedure, status_code=HTTPStatus.OK)
+async def get_run_test_procedure(
+    run_id: int,
+    user_context: Annotated[UserContext, Depends(jwt_validator.verify_jwt_and_check_perms({AuthPerm.user_all}))],
+) -> RunTestProcedureResponse:
+    """Fetches the test procedure (id + YAML definition) that the runner is executing for a currently operating run.
+    For sandbox runs, this will be the user supplied sandbox YAML.
+
+    returns HTTP 200 on success, HTTP 410 if the run has terminated or HTTP 409 if the run isn't the test currently
+    loaded by the runner (eg - an upcoming playlist run)"""
+
+    _, run_group, run = await select_user_run_group_run_or_raise(db.session, user_context, run_id)
+    if run.run_status not in ACTIVE_RUN_STATUSES:
+        raise HTTPException(
+            status_code=HTTPStatus.GONE,
+            detail=f"Run {run_id} has terminated. The test procedure is only available for active runs.",
+        )
+
+    settings = get_current_settings()
+    pod_resources = PodResources.from_run(settings.podman_network, run)
+    pod_routes = PodRoutes.from_run(
+        settings.cactus_fqdn,
+        settings.envoy_prefix,
+        settings.podman_runner_port,
+        pod_resources,
+        run_group,
+        run,
+        dev_localhost_port_base=settings.dev_runner_localhost_port_base,
+    )
+    async with ClientSession(
+        base_url=pod_routes.internal_base_url,
+        timeout=ClientTimeout(settings.comms_timeout_seconds),
+    ) as s:
+        try:
+            test_definition = await RunnerClient.test_definition(s)
+        except Exception as err:
+            logger.error(f"Error fetching test definition for run {run.run_id} @ {pod_routes.internal_base_url}.")
+            raise HTTPException(
+                status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
+                detail=f"Unable to connect to run {run.run_id}'s pod to fetch the test procedure.",
+            ) from err
+
+    # Playlists share a pod - the runner only knows about the test it's currently executing
+    if test_definition.test_procedure_id != run.testprocedure_id:
+        raise HTTPException(
+            status_code=HTTPStatus.CONFLICT,
+            detail=f"Run {run_id} ({run.testprocedure_id}) is not the test procedure currently loaded by the runner.",
+        )
+
+    return RunTestProcedureResponse(
+        test_procedure_id=test_definition.test_procedure_id, yaml_definition=test_definition.yaml_definition
+    )
 
 
 @router.get(uri.RunRequestList, status_code=HTTPStatus.OK)
