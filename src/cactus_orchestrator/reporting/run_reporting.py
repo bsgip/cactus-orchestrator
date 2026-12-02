@@ -95,6 +95,7 @@ MARGIN = 0.5 * inch
 BANNER_HEIGHT = inch
 
 HIGHLIGHT_COLOR = HexColor(0x09BB71)  # Teal green used on cactus UI
+SANDBOX_HIGHLIGHT_COLOR = HexColor(0x8C8C8C)  # Neutral grey - replaces HIGHLIGHT_COLOR in banners for sandbox runs
 MUTED_COLOR = HexColor(0xD7FCEF)  # Light mint green
 WHITE = HexColor(0xFFFFFF)
 
@@ -135,8 +136,18 @@ MAX_CONTENT_WIDTH = PAGE_WIDTH - 2 * MARGIN
 MAX_CELL_LENGTH_CHARS = 500
 
 DOCUMENT_TITLE = "CSIP-AUS Client Test Procedure"
+SANDBOX_DOCUMENT_TITLE = "CSIP-AUS Sandbox Test"
 AUTHOR = "Cactus Test Harness"
 AUTHOR_URL = "https://cactus.cecs.anu.edu.au"
+
+
+def get_document_title(is_sandbox_run: bool) -> str:
+    return SANDBOX_DOCUMENT_TITLE if is_sandbox_run else DOCUMENT_TITLE
+
+
+def get_banner_color(is_sandbox_run: bool) -> Color:
+    """The colour of the header/footer banners - sandbox runs are greyed out to distinguish them from real tests"""
+    return SANDBOX_HIGHLIGHT_COLOR if is_sandbox_run else HIGHLIGHT_COLOR
 
 
 def rl_to_plotly_color(reportlab_color: Color) -> str:
@@ -188,6 +199,7 @@ def first_page_template(
     test_run_id: str,
     csip_aus_version: CSIPAusVersion,
     deploy_release_tag: str | None,
+    is_sandbox_run: bool = False,
 ) -> None:
     """Template for the first/front/title page of the report"""
 
@@ -195,14 +207,16 @@ def first_page_template(
 
     canvas.saveState()
 
+    banner_color = get_banner_color(is_sandbox_run)
+
     # Banner
-    canvas.setFillColor(HIGHLIGHT_COLOR)
+    canvas.setFillColor(banner_color)
     canvas.rect(0, PAGE_HEIGHT - BANNER_HEIGHT, PAGE_WIDTH, BANNER_HEIGHT, stroke=0, fill=1)
 
     # Title (Banner)
     canvas.setFillColor(TEXT_COLOR)
     canvas.setFont("Helvetica-Bold", 16)
-    canvas.drawString(MARGIN, PAGE_HEIGHT - 0.6 * inch, DOCUMENT_TITLE)
+    canvas.drawString(MARGIN, PAGE_HEIGHT - 0.6 * inch, get_document_title(is_sandbox_run))
 
     # Report author details
     canvas.setFillColor(WHITE)
@@ -213,7 +227,7 @@ def first_page_template(
 
     # Footer
     # Footer Banner
-    canvas.setFillColor(HIGHLIGHT_COLOR)
+    canvas.setFillColor(banner_color)
     canvas.rect(0, 0, PAGE_WIDTH, 0.4 * inch, stroke=0, fill=1)
     canvas.setFillColor(WHITE)
     canvas.setFont("Helvetica-Bold", 8)
@@ -258,12 +272,14 @@ def first_page_template(
     )
 
 
-def later_pages_template(canvas: Canvas, doc: BaseDocTemplate, test_procedure_name: str, test_run_id: str) -> None:
+def later_pages_template(
+    canvas: Canvas, doc: BaseDocTemplate, test_procedure_name: str, test_run_id: str, is_sandbox_run: bool = False
+) -> None:
     """Template for subsequent pages"""
     canvas.saveState()
     # Footer
     # Footer Banner
-    canvas.setFillColor(HIGHLIGHT_COLOR)
+    canvas.setFillColor(get_banner_color(is_sandbox_run))
     canvas.rect(0, 0, PAGE_WIDTH, 0.4 * inch, stroke=0, fill=1)
     canvas.setFillColor(WHITE)
     canvas.setFont("Helvetica", 8)
@@ -1875,6 +1891,7 @@ def pdf_report_as_bytes(
     no_spacers: bool = False,
     playlist_info: str | None = None,
     warnings: list[WarningEntry] | None = None,
+    is_sandbox_run: bool = False,
 ) -> bytes:
     stylesheet = get_stylesheet()
     if no_spacers:
@@ -1909,18 +1926,20 @@ def pdf_report_as_bytes(
         test_run_id=test_run_id,
         csip_aus_version=runner_state.active_test_procedure.csip_aus_version,
         deploy_release_tag=deploy_release_tag,
+        is_sandbox_run=is_sandbox_run,
     )
     later_pages = partial(
         later_pages_template,
         test_procedure_name=test_procedure_name,
         test_run_id=test_run_id,
+        is_sandbox_run=is_sandbox_run,
     )
 
     with io.BytesIO() as buffer:
         doc = SimpleDocTemplate(
             buffer,
             pagesize=A4,
-            title=DOCUMENT_TITLE,
+            title=get_document_title(is_sandbox_run),
             author=AUTHOR,
             leftMargin=MARGIN,
             rightMargin=MARGIN,

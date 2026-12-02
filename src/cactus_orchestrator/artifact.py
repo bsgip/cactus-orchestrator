@@ -116,6 +116,7 @@ async def fetch_run_artifact_zip(
                     raw_reporting_data_version=reporting_data.version,
                     playlist_info=playlist_info,
                     deploy_release_tag=deploy_release.release_tag if deploy_release else None,
+                    is_sandbox_run=run.is_sandbox,
                 )
 
                 save_run_report(settings.file_store_path, run.run_id, pdf_file_data)
