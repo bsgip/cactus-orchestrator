@@ -284,7 +284,9 @@ def _render_html_chart(
     fig = go.Figure()
 
     # ── Measured power (muted, beneath the limits) ───────────────────────────
-    # The timeline's power is import positive - this chart is export positive (site export / device generation positive)
+    # The limits are export / generation positive (upper) and import / load negative (lower). The (import positive)
+    # timeline power is re-signed to match - site export positive, device generation positive - so a reading that
+    # crosses a limit line has breached that limit.
     measured_watts = add_power_reading_traces(fig, timeline, to_chart_x, EXPORT_POSITIVE_POWER_SIGNS)
 
     # Expand the range so limits commanded beyond the device maximum, and measured power, stay visible.
