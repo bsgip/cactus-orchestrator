@@ -10,7 +10,7 @@ from cactus_orchestrator.power_limit_chart.limits import (
     _OP_MOD_CONNECT_GRACE_SECONDS,
     _ReceiptMarker,
 )
-from cactus_orchestrator.reporting.power_readings import add_power_reading_traces
+from cactus_orchestrator.reporting.power_readings import EXPORT_POSITIVE_POWER_SIGNS, add_power_reading_traces
 from cactus_orchestrator.reporting.trace_colors import EXPORT_LIMIT_COLOR, IMPORT_LIMIT_COLOR
 
 # Cycling colour palette for step-name bands (semi-transparent fills)
@@ -284,8 +284,8 @@ def _render_html_chart(
     fig = go.Figure()
 
     # ── Measured power (muted, beneath the limits) ───────────────────────────
-    # The timeline's power is import positive - this chart is export positive
-    measured_watts = add_power_reading_traces(fig, timeline, to_chart_x, export_positive=True)
+    # The timeline's power is import positive - this chart is export positive (site export / device generation positive)
+    measured_watts = add_power_reading_traces(fig, timeline, to_chart_x, EXPORT_POSITIVE_POWER_SIGNS)
 
     # Expand the range so limits commanded beyond the device maximum, and measured power, stay visible.
     y_max = max(upper_max_w, *(v for _, v, _ in upper_trace), *measured_watts) * 1.1

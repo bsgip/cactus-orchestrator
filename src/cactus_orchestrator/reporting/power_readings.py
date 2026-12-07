@@ -1,6 +1,6 @@
 """Measured site/device active power from the runner's timeline, rendered as muted background traces on power charts."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -12,6 +12,30 @@ from cactus_orchestrator.reporting.trace_colors import POWER_STREAM_COLORS
 # First cactus-deploy release shipping runners (v2.12.1 / v1.20.1) that report import positive power readings. Earlier
 # runners report raw (unnormalised) signs, so their measured power isn't charted.
 IMPORT_POSITIVE_POWER_MIN_RELEASE = 198
+
+
+SITE_POWER_LABEL = "Site Power"
+DEVICE_POWER_LABEL = "Device Power"
+
+# The runner's timeline reports every measured power stream import positive. These map each stream label to the sign
+# that converts it for display (and the convention that sign yields, named in the legend):
+# Timeline chart: site import positive, device generation positive (load negative)
+TIMELINE_POWER_SIGNS: Mapping[str, int] = {SITE_POWER_LABEL: 1, DEVICE_POWER_LABEL: -1}
+# Export positive chart: site export positive, device generation positive (load negative)
+EXPORT_POSITIVE_POWER_SIGNS: Mapping[str, int] = {SITE_POWER_LABEL: -1, DEVICE_POWER_LABEL: -1}
+
+_POWER_CONVENTIONS: Mapping[tuple[str, int], str] = {
+    (SITE_POWER_LABEL, 1): "import +",
+    (SITE_POWER_LABEL, -1): "export +",
+    (DEVICE_POWER_LABEL, 1): "load +",
+    (DEVICE_POWER_LABEL, -1): "generation +",
+}
+
+
+def power_trace_name(label: str, sign: int) -> str:
+    """Legend name for a measured power stream, stating the sign convention it's displayed with"""
+    convention = _POWER_CONVENTIONS.get((label, sign))
+    return f"{label} (measured, {convention})" if convention else f"{label} (measured)"
 
 
 def is_import_positive_power_release(deploy_release_tag: str | None) -> bool:
@@ -44,22 +68,24 @@ def interval_step_xy(
 
 
 def add_power_reading_traces(
-    fig: go.Figure, timeline: Timeline | None, to_x: Callable[[datetime], Any], export_positive: bool
+    fig: go.Figure, timeline: Timeline | None, to_x: Callable[[datetime], Any], signs: Mapping[str, int]
 ) -> list[int]:
     """Adds the timeline's measured power streams as muted, non-hoverable traces. Call before adding the main traces so
     these sit beneath. Each value covers its whole interval, so it's drawn as a flat step across it.
+
+    signs: per stream label, the multiplier applied to the (import positive) timeline values - eg TIMELINE_POWER_SIGNS
 
     Returns every (signed) watt value plotted"""
     if timeline is None:
         return []
 
-    sign = -1 if export_positive else 1
     plotted: list[int] = []
     for ds in timeline.data_streams:
         color = POWER_STREAM_COLORS.get(ds.label)
         if color is None:
             continue
 
+        sign = signs.get(ds.label, 1)
         values = [None if w is None else sign * w for w in ds.offset_watt_values]
         plotted.extend(w for w in values if w is not None)
         x, y = interval_step_xy(timeline, values, to_x)
@@ -69,7 +95,7 @@ def add_power_reading_traces(
                 x=x,
                 y=y,
                 mode="lines",
-                name=f"{ds.label} (measured)",
+                name=power_trace_name(ds.label, sign),
                 line=dict(color=color, width=1.5),
                 hoverinfo="skip",
                 legendrank=1001,  # Listed after the main traces (default rank 1000) despite being added first
