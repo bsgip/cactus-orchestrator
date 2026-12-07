@@ -66,7 +66,11 @@ from reportlab.platypus import (
 )
 
 from cactus_orchestrator import __version__ as cactus_orchestrator_version
-from cactus_orchestrator.reporting.power_readings import add_power_reading_traces, interval_step_xy
+from cactus_orchestrator.reporting.power_readings import (
+    TIMELINE_POWER_SIGNS,
+    add_power_reading_traces,
+    interval_step_xy,
+)
 from cactus_orchestrator.reporting.trace_colors import POWER_STREAM_COLORS, timeline_stream_colors
 
 logger = logging.getLogger(__name__)
@@ -1072,7 +1076,8 @@ def _add_timeline_stream_traces(fig: go.Figure, timeline: Timeline) -> None:
     to_interval_x = partial(_interval_offset, timeline)
 
     # Measured power streams are drawn as muted background traces, beneath the controls
-    add_power_reading_traces(fig, timeline, to_interval_x, export_positive=False)  # This chart is import positive
+    # Controls are import positive, as is site power. Device power is generation positive (load negative)
+    add_power_reading_traces(fig, timeline, to_interval_x, TIMELINE_POWER_SIGNS)
 
     # Add data streams with numeric x-axis. Stepped values are drawn across their whole interval (to the next one)
     colors = timeline_stream_colors([ds.label for ds in timeline.data_streams])
@@ -1419,6 +1424,12 @@ def generate_timeline_section(
         elements.append(
             Paragraph(
                 f"This chart is based from when the test was started: {timeline.start.strftime(stylesheet.date_format)}"
+            )
+        )
+        elements.append(
+            Paragraph(
+                "Control limits and Site Power (measured) are import positive. Device Power (measured) is generation "
+                "positive (load negative)."
             )
         )
         elements.append(generate_timeline_chart(timeline=timeline, sites=sites))

@@ -1394,8 +1394,8 @@ async def test_chart_single_program_export_curtailment(pg_envoy_base_config):
 
     assert html is not None, "Chart generation returned None"
     assert "Device Power Chart" in html
-    assert "Site Power (measured)" in html
-    assert "Device Power (measured)" in html
+    assert "Site Power (measured, export +)" in html
+    assert "Device Power (measured, generation +)" in html
     assert "Ramping from 10000 W to 5000 W" in html
     assert "Ramping from 5000 W to 10000 W" in html  # interrupted mid-ramp by the T+15m step down
     assert "Ramping from 0 W to 10000 W" in html
