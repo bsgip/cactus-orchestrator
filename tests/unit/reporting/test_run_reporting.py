@@ -26,6 +26,7 @@ from cactus_schema.runner import ClientInteraction, ClientInteractionType, Reque
 from cactus_test_definitions import CSIPAusVersion
 from cactus_test_definitions.client import TestProcedureId, get_test_procedure
 from envoy.server.model.site_reading import SiteReading
+from envoy_schema.server.schema.sep2.der import AlarmStatusType, DERControlType, DOESupportedMode
 from envoy_schema.server.schema.sep2.types import (
     DataQualifierType,
     DeviceCategory,
@@ -47,6 +48,7 @@ from cactus_orchestrator.reporting.run_reporting import (
     generate_xsd_errors_section,
     get_stylesheet,
     group_xsd_errors,
+    int_flag_to_string,
     later_pages_template,
     pdf_report_as_bytes,
     validate_cell,
@@ -333,6 +335,21 @@ def test_pdf_report_with_xsd_errors():
 )
 def test_device_category_to_string(device_category, expected):
     assert device_category_to_string(device_category=device_category) == expected
+
+
+@pytest.mark.parametrize(
+    "value,expected",
+    [
+        (DOESupportedMode(0), "0x00"),
+        (DOESupportedMode(0x03), "0x03 (OP_MOD_EXPORT_LIMIT_W OP_MOD_IMPORT_LIMIT_W)"),
+        (DOESupportedMode.OP_MOD_LOAD_LIMIT_W, "0x08 (OP_MOD_LOAD_LIMIT_W)"),
+        (DOESupportedMode(0x11), "0x11 (OP_MOD_EXPORT_LIMIT_W 0x10)"),  # undefined bit retained
+        (AlarmStatusType.DER_FAULT_PHASE_ROTATION, "0x400 (DER_FAULT_PHASE_ROTATION)"),
+        (DERControlType.CHARGE_MODE | DERControlType.OP_MOD_CONNECT, "0x05 (CHARGE_MODE OP_MOD_CONNECT)"),
+    ],
+)
+def test_int_flag_to_string(value, expected):
+    assert int_flag_to_string(value) == expected
 
 
 @pytest.mark.parametrize("has_set_max_w", [True, False])

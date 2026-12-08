@@ -759,6 +759,30 @@ def get_non_null_attributes(obj: object, attributes_to_include: list[str]) -> li
     ]
 
 
+def int_flag_to_string(value: IntFlag) -> str:
+    """Formats a bitmask as its raw hex value (exactly as submitted, for easier debugging) followed by the names of
+    the set flags, eg "0x03 (OP_MOD_EXPORT_LIMIT_W OP_MOD_IMPORT_LIMIT_W)". Any set bits that don't correspond to a
+    defined flag are listed as a residual hex value."""
+    raw = int(value)
+    hex_str = f"0x{raw:02X}"
+    if raw == 0:
+        return hex_str
+
+    flag_type = type(value)
+    names: list[str] = []
+    known_bits = 0
+    for member in flag_type:
+        if member.name and raw & member.value == member.value:
+            names.append(member.name)
+            known_bits |= member.value
+
+    unknown_bits = raw & ~known_bits
+    if unknown_bits:
+        names.append(f"0x{unknown_bits:02X}")
+
+    return f"{hex_str} ({' '.join(names)})"
+
+
 def generate_der_table_data(obj: object, attributes_to_include: list[str]) -> list:
     def attribute_short_form(attribute: str) -> str:
         # Sad but necessary hack: most SEP2 value/multiplier pairs are named "<x>_value"/"<x>_multiplier",
@@ -778,8 +802,8 @@ def generate_der_table_data(obj: object, attributes_to_include: list[str]) -> li
 
         value = getattr(obj, attribute)
         if isinstance(value, IntFlag):
-            # Have modes_supported... etc just matche exactly what was submitted for easier debugging
-            return f"0x{int(value):0X}"
+            # Paragraph so that long lists of flag names wrap within the cell
+            return Paragraph(escape(int_flag_to_string(value)))
         return f"{value}"
 
     table_data = [
