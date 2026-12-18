@@ -56,7 +56,7 @@ async def generate_power_limit_chart(
     envoy schema and data dumps, queries the DB, then tears the process down.
 
     deploy_release_tag is the cactus-deploy release live when the run was created. Measured power is only charted for
-    releases whose runners report it import positive.
+    releases whose runners report it sign normalised.
 
     Returns the HTML string, or None if the artifact lacks sufficient DER data to build
     the chart (e.g. no SiteDERSettings or SiteControlGroups were ever created).

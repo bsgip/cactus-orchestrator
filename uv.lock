@@ -409,7 +409,7 @@ requires-dist = [
     { name = "assertical", marker = "extra == 'test'", specifier = ">=0.4.0" },
     { name = "asyncpg" },
     { name = "bandit", marker = "extra == 'dev'" },
-    { name = "cactus-runner", git = "https://github.com/bsgip/cactus-runner.git?rev=v2.15.0" },
+    { name = "cactus-runner", git = "https://github.com/bsgip/cactus-runner.git?rev=v2.16.0" },
     { name = "cactus-schema", specifier = "==1.6.2" },
     { name = "cactus-test-definitions", specifier = "==1.20.1" },
     { name = "coverage", marker = "extra == 'dev'" },
@@ -449,8 +449,8 @@ provides-extras = ["dev", "test"]
 
 [[package]]
 name = "cactus-runner"
-version = "2.15.0"
-source = { git = "https://github.com/bsgip/cactus-runner.git?rev=v2.15.0#f917ae8480fb8f21895dd6d4e92181a7c5eaea31" }
+version = "2.16.0"
+source = { git = "https://github.com/bsgip/cactus-runner.git?rev=v2.16.0#69c6b65f7bae0240e2b24defc16bb0df3f66276b" }
 dependencies = [
     { name = "aiohttp" },
     { name = "apluggy" },

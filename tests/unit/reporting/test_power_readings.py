@@ -31,13 +31,13 @@ def test_add_power_reading_traces_none_timeline():
         (
             TIMELINE_POWER_SIGNS,
             1,
-            -1,
+            1,
             ["Site Power (measured, import +)", "Device Power (measured, generation +)"],
         ),
         (
             EXPORT_POSITIVE_POWER_SIGNS,
             -1,
-            -1,
+            1,
             ["Site Power (measured, export +)", "Device Power (measured, generation +)"],
         ),
     ],
@@ -71,14 +71,36 @@ def test_add_power_reading_traces(signs, site_sign, device_sign, expected_names)
     assert plotted == [s * 100, s * 200, s * 300, d * -50, d * -50]
 
 
+@pytest.mark.parametrize(
+    "signs, expected",
+    [
+        (TIMELINE_POWER_SIGNS, [-16063, 18005]),
+        (EXPORT_POSITIVE_POWER_SIGNS, [16063, 18005]),
+    ],
+)
+def test_add_power_reading_traces_generating_device(signs, expected):
+    """The runner reports device power generation positive (as the client reported it) - a PV device generating
+    while the site exports must chart as positive (generation +) device power, never re-signed by location"""
+    timeline = Timeline(
+        T0,
+        20,
+        [
+            TimelineDataStream("Site Power", [-16063], False, False),  # Site exporting ~16kW (import positive)
+            TimelineDataStream("Device Power", [18005], False, False),  # PV generating ~18kW (generation positive)
+        ],
+    )
+    plotted = add_power_reading_traces(go.Figure(), timeline, _to_seconds, signs)
+    assert plotted == expected
+
+
 def test_add_power_reading_traces_device_load_generation():
-    """The runner reports device power import positive - the timeline chart shows it generation positive"""
+    """The runner reports device power generation positive - the timeline chart shows it unchanged"""
     timeline = Timeline(
         T0,
         20,
         [
             TimelineDataStream("Site Power", [1000, 1000], False, False),  # Site importing 1kW
-            TimelineDataStream("Device Power", [1000, -3000], False, False),  # Device loading 1kW, then generating 3kW
+            TimelineDataStream("Device Power", [-1000, 3000], False, False),  # Device loading 1kW, then generating 3kW
         ],
     )
     plotted = add_power_reading_traces(go.Figure(), timeline, _to_seconds, TIMELINE_POWER_SIGNS)
@@ -90,8 +112,8 @@ def test_add_power_reading_traces_device_load_generation():
     [
         ("Site Power", 1, "Site Power (measured, import +)"),
         ("Site Power", -1, "Site Power (measured, export +)"),
-        ("Device Power", 1, "Device Power (measured, load +)"),
-        ("Device Power", -1, "Device Power (measured, generation +)"),
+        ("Device Power", 1, "Device Power (measured, generation +)"),
+        ("Device Power", -1, "Device Power (measured, load +)"),
         ("Other", 1, "Other (measured)"),
     ],
 )

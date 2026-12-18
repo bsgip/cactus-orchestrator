@@ -9,7 +9,7 @@ from cactus_runner.app.timeline import Timeline
 
 from cactus_orchestrator.reporting.trace_colors import POWER_STREAM_COLORS
 
-# First cactus-deploy release shipping runners (v2.12.1 / v1.20.1) that report import positive power readings. Earlier
+# First cactus-deploy release shipping runners (v2.12.1 / v1.20.1) that report sign normalised power readings. Earlier
 # runners report raw (unnormalised) signs, so their measured power isn't charted.
 IMPORT_POSITIVE_POWER_MIN_RELEASE = 198
 
@@ -17,18 +17,20 @@ IMPORT_POSITIVE_POWER_MIN_RELEASE = 198
 SITE_POWER_LABEL = "Site Power"
 DEVICE_POWER_LABEL = "Device Power"
 
-# The runner's timeline reports every measured power stream import positive. These map each stream label to the sign
-# that converts it for display (and the convention that sign yields, named in the legend):
+# The runner's timeline reports measured power streams as the client reported them (only a REVERSE flowDirection
+# inverts the sign) - which CSIP-AUS requires to be site import positive and device generation positive. The site/device
+# location has no bearing on how the runner signs a reading. These map each stream label to the sign that converts it
+# for display (and the convention that sign yields, named in the legend):
 # Timeline chart: site import positive, device generation positive (load negative)
-TIMELINE_POWER_SIGNS: Mapping[str, int] = {SITE_POWER_LABEL: 1, DEVICE_POWER_LABEL: -1}
+TIMELINE_POWER_SIGNS: Mapping[str, int] = {SITE_POWER_LABEL: 1, DEVICE_POWER_LABEL: 1}
 # Export positive chart: site export positive, device generation positive (load negative)
-EXPORT_POSITIVE_POWER_SIGNS: Mapping[str, int] = {SITE_POWER_LABEL: -1, DEVICE_POWER_LABEL: -1}
+EXPORT_POSITIVE_POWER_SIGNS: Mapping[str, int] = {SITE_POWER_LABEL: -1, DEVICE_POWER_LABEL: 1}
 
 _POWER_CONVENTIONS: Mapping[tuple[str, int], str] = {
     (SITE_POWER_LABEL, 1): "import +",
     (SITE_POWER_LABEL, -1): "export +",
-    (DEVICE_POWER_LABEL, 1): "load +",
-    (DEVICE_POWER_LABEL, -1): "generation +",
+    (DEVICE_POWER_LABEL, 1): "generation +",
+    (DEVICE_POWER_LABEL, -1): "load +",
 }
 
 
@@ -39,7 +41,7 @@ def power_trace_name(label: str, sign: int) -> str:
 
 
 def is_import_positive_power_release(deploy_release_tag: str | None) -> bool:
-    """Whether runs under this deploy release tag (eg "198") report import positive power. Unknown releases (untracked
+    """Whether runs under this deploy release tag (eg "198") report sign normalised power. Unknown releases (untracked
     or non numeric branch deploys) are treated as not reporting it."""
     return (
         deploy_release_tag is not None
@@ -73,7 +75,8 @@ def add_power_reading_traces(
     """Adds the timeline's measured power streams as muted, non-hoverable traces. Call before adding the main traces so
     these sit beneath. Each value covers its whole interval, so it's drawn as a flat step across it.
 
-    signs: per stream label, the multiplier applied to the (import positive) timeline values - eg TIMELINE_POWER_SIGNS
+    signs: per stream label, the multiplier applied to the (site import positive, device generation positive) timeline
+           values - eg TIMELINE_POWER_SIGNS
 
     Returns every (signed) watt value plotted"""
     if timeline is None:
