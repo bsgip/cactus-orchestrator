@@ -20,7 +20,7 @@ dependencies = [
     "asyncpg",
     "cactus-test-definitions==1.20.1",
     "cactus-schema==1.6.2",
-    "cactus-runner @ git+https://github.com/bsgip/cactus-runner.git@v2.15.0",
+    "cactus-runner @ git+https://github.com/bsgip/cactus-runner.git@v2.16.0",
     "fastapi-utils",
     "typing_inspect",                                                          # fastapi-utils missing dep?
     "pyasn1",

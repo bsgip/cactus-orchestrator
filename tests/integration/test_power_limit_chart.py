@@ -1377,15 +1377,15 @@ async def test_chart_single_program_export_curtailment(pg_envoy_base_config):
 
     polls = [_poll(1, t + timedelta(seconds=60), req_id=i) for i, t in enumerate(created_times)]
 
-    # Measured power (import positive, as the runner's timeline reports it) roughly following the limits with 1500W
-    # of site load - charted export positive
+    # Measured power (site import positive, device generation positive - as the runner's timeline reports it) roughly
+    # following the limits with 1500W of site load - charted export positive
     device_watts = [10000] * 6 + [5000] * 10 + [0] * 10 + [10000] * 19
     timeline = Timeline(
         T0,
         60,
         [
             TimelineDataStream("Site Power", [1500 - w for w in device_watts], False, False),
-            TimelineDataStream("Device Power", [-w for w in device_watts], False, False),
+            TimelineDataStream("Device Power", list[int | None](device_watts), False, False),
         ],
     )
 
