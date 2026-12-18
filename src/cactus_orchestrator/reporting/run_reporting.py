@@ -40,6 +40,7 @@ from envoy.server.model import DynamicOperatingEnvelope
 from envoy_schema.server.schema.sep2.types import (
     DataQualifierType,
     DeviceCategory,
+    FlowDirectionType,
     KindType,
     PhaseCode,
     RoleFlagsType,
@@ -1473,8 +1474,9 @@ def generate_readings_timeline(
 
     alternative_x_axis_label = "Time relative to test start (s)"
     if time_relative_to_test_start and base_timestamp is not None:
-        new_x_axis_column = "timedelta_from_start"
-        readings_df[new_x_axis_column] = readings_df[x_axis_column] - base_timestamp
+        new_x_axis_column = "seconds_from_start"
+        # Plotted as float seconds - plotly has no timedelta axis and would otherwise chart raw nanoseconds
+        readings_df[new_x_axis_column] = (readings_df[x_axis_column] - base_timestamp).dt.total_seconds()
         x_axis_column = new_x_axis_column
         x_axis_label = alternative_x_axis_label
 
@@ -1512,18 +1514,28 @@ def kind_to_string(kind: KindType | int) -> str:
     return KindType(kind).name.replace("_", " ").lower()
 
 
+def flow_direction_to_string(flow_direction: FlowDirectionType | int) -> str:
+    """The flowDirection as reported - readings are charted with their raw sign, so this is needed to interpret them"""
+    try:
+        flow_direction = FlowDirectionType(flow_direction)
+    except ValueError:
+        return str(flow_direction)  # Reserved value
+    if flow_direction == FlowDirectionType.NOT_APPLICABLE:
+        return "n/a"
+    return flow_direction.name.lower()
+
+
 def reading_description(srt: ReadingType, exclude_mup: bool = False) -> str:
     mup = srt.site_reading_type_id
     uom_string = uom_to_string(srt.uom)
     qualifier_string = data_qualifier_to_string(srt.data_qualifier)
     mup_text = "" if exclude_mup else f"/mup/{mup}:"
-    if srt.phase == 0:
-        description = f"{mup_text} {uom_string} ({qualifier_string})"
-    else:
-        phase = phase_to_string(srt.phase)
-        description = f"{mup_text} {uom_string} ({qualifier_string}, {phase})"
+    details = [qualifier_string]
+    if srt.phase != 0:
+        details.append(phase_to_string(srt.phase))
+    details.append(f"flowDirection {flow_direction_to_string(srt.flow_direction)}")
 
-    return description
+    return f"{mup_text} {uom_string} ({', '.join(details)})"
 
 
 def get_site_type(role_flags: RoleFlagsType) -> str:
@@ -1668,6 +1680,10 @@ def validate_reading_duration(readings_df: pd.DataFrame, allow_zero_duration: bo
     return dropped_count, invalid_count, warnings
 
 
+# Last column (0 based) spanned by a reading count table error row - every column except # Readings
+READING_COUNT_ERROR_LAST_COL = 7
+
+
 def generate_reading_count_table(
     reading_counts: dict[ReadingType, int],
     stylesheet: StyleSheet,
@@ -1693,6 +1709,7 @@ def generate_reading_count_table(
             str(reading_type.data_qualifier),
             str(reading_type.kind),
             phase_to_string(reading_type.phase),
+            flow_direction_to_string(reading_type.flow_direction),
             count,
         ]
 
@@ -1720,8 +1737,8 @@ def generate_reading_count_table(
 
         if current_row_errors:
             row_errors[table_row_idx] = current_row_errors
-            # 7 columns for the error row (exclude grey column)
-            error_row = [", ".join(current_row_errors)] + [""] * 6
+            # Error row spans every column except # Readings
+            error_row = [", ".join(current_row_errors)] + [""] * READING_COUNT_ERROR_LAST_COL
             table_data.append(error_row)
             table_row_idx += 2
         else:
@@ -1735,11 +1752,12 @@ def generate_reading_count_table(
         "Data Qualifier",
         "Kind",
         "Phase",
+        "Flow Dir.",
         "# Readings",
     ]
     table_data.insert(0, headers)
 
-    fractions = [0.07, 0.1, 0.1, 0.2, 0.14, 0.08, 0.1, 0.14]
+    fractions = [0.06, 0.1, 0.09, 0.19, 0.13, 0.06, 0.1, 0.1, 0.12]
     column_widths = [int(f * stylesheet.table_width) for f in fractions]
 
     styles: list[tuple] = [
@@ -1753,9 +1771,9 @@ def generate_reading_count_table(
         styles.extend(
             [
                 ("LINEBELOW", (0, data_row_idx), (-1, data_row_idx), 0, colors.white),
-                ("BACKGROUND", (0, error_row_idx), (6, error_row_idx), colors.white),
-                ("TEXTCOLOR", (0, error_row_idx), (6, error_row_idx), colors.red),
-                ("FONTSIZE", (0, error_row_idx), (6, error_row_idx), 6),
+                ("BACKGROUND", (0, error_row_idx), (READING_COUNT_ERROR_LAST_COL, error_row_idx), colors.white),
+                ("TEXTCOLOR", (0, error_row_idx), (READING_COUNT_ERROR_LAST_COL, error_row_idx), colors.red),
+                ("FONTSIZE", (0, error_row_idx), (READING_COUNT_ERROR_LAST_COL, error_row_idx), 6),
                 ("TOPPADDING", (0, error_row_idx), (-1, error_row_idx), 2),
                 ("BOTTOMPADDING", (0, error_row_idx), (-1, error_row_idx), 2),
                 (
@@ -1764,8 +1782,8 @@ def generate_reading_count_table(
                     (0, error_row_idx),
                     column_widths[0],
                 ),
-                ("ALIGNMENT", (0, error_row_idx), (6, error_row_idx), "LEFT"),
-                ("ROWHEIGHT", (0, error_row_idx), (6, error_row_idx), 12),
+                ("ALIGNMENT", (0, error_row_idx), (READING_COUNT_ERROR_LAST_COL, error_row_idx), "LEFT"),
+                ("ROWHEIGHT", (0, error_row_idx), (READING_COUNT_ERROR_LAST_COL, error_row_idx), 12),
             ]
         )
 

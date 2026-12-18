@@ -2,7 +2,7 @@ import http
 import random
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import pandas as pd
 import pytest
@@ -30,12 +30,13 @@ from envoy_schema.server.schema.sep2.der import AlarmStatusType, DERControlType,
 from envoy_schema.server.schema.sep2.types import (
     DataQualifierType,
     DeviceCategory,
+    FlowDirectionType,
     KindType,
     PhaseCode,
     RoleFlagsType,
     UomType,
 )
-from reportlab.platypus import Paragraph
+from reportlab.platypus import Paragraph, Table
 
 from cactus_orchestrator.reporting.run_reporting import (
     DOCUMENT_TITLE,
@@ -45,12 +46,16 @@ from cactus_orchestrator.reporting.run_reporting import (
     SANDBOX_HIGHLIGHT_COLOR,
     device_category_to_string,
     first_page_template,
+    flow_direction_to_string,
+    generate_reading_count_table,
+    generate_readings_timeline,
     generate_xsd_errors_section,
     get_stylesheet,
     group_xsd_errors,
     int_flag_to_string,
     later_pages_template,
     pdf_report_as_bytes,
+    reading_description,
     validate_cell,
     validate_reading_duration,
 )
@@ -725,3 +730,101 @@ def test_page_templates_sandbox_aware(is_sandbox_run: bool, expected_title: str,
 def test_sandbox_banner_color_differs():
     assert SANDBOX_HIGHLIGHT_COLOR != HIGHLIGHT_COLOR
     assert SANDBOX_DOCUMENT_TITLE != DOCUMENT_TITLE
+
+
+@pytest.mark.parametrize(
+    "flow_direction, expected",
+    [
+        (FlowDirectionType.FORWARD, "forward"),
+        (FlowDirectionType.REVERSE, "reverse"),
+        (FlowDirectionType.NOT_APPLICABLE, "n/a"),
+        (1, "forward"),
+        (19, "reverse"),
+        (0, "n/a"),
+        (5, "5"),  # Reserved value
+    ],
+)
+def test_flow_direction_to_string(flow_direction, expected):
+    assert flow_direction_to_string(flow_direction) == expected
+
+
+@pytest.mark.parametrize(
+    "phase, flow_direction, expected",
+    [
+        (
+            PhaseCode.PHASE_CA,
+            FlowDirectionType.FORWARD,
+            "/mup/4: real power watt (average, phase ca, flowDirection forward)",
+        ),
+        (
+            PhaseCode.NOT_APPLICABLE,
+            FlowDirectionType.REVERSE,
+            "/mup/4: real power watt (average, flowDirection reverse)",
+        ),
+        (
+            PhaseCode.NOT_APPLICABLE,
+            FlowDirectionType.NOT_APPLICABLE,
+            "/mup/4: real power watt (average, flowDirection n/a)",
+        ),
+    ],
+)
+def test_reading_description_includes_flow_direction(phase, flow_direction, expected):
+    """The /mup charts plot raw reading values - the flowDirection is stated so their sign can be interpreted"""
+    srt = generate_class_instance(
+        ReadingType,
+        site_reading_type_id=4,
+        uom=UomType.REAL_POWER_WATT,
+        data_qualifier=DataQualifierType.AVERAGE,
+        phase=phase,
+        flow_direction=flow_direction,
+    )
+    assert reading_description(srt) == expected
+
+
+@pytest.mark.parametrize("uom, expect_error_row", [(UomType.REAL_POWER_WATT, False), (UomType.APPARENT_POWER_VA, True)])
+def test_generate_reading_count_table_flow_direction_column(uom: UomType, expect_error_row: bool):
+    """The readings table states each reading type's flowDirection - including when an error row follows it"""
+    srt = generate_class_instance(
+        ReadingType,
+        site_reading_type_id=4,
+        role_flags=RoleFlagsType.IS_MIRROR | RoleFlagsType.IS_DER | RoleFlagsType.IS_SUBMETER,
+        uom=uom,
+        data_qualifier=DataQualifierType.AVERAGE,
+        kind=KindType.POWER,
+        phase=PhaseCode.PHASE_CA,
+        flow_direction=FlowDirectionType.REVERSE,
+    )
+
+    elements = generate_reading_count_table({srt: 9}, get_stylesheet())
+    table = next(e for e in elements if isinstance(e, Table))
+    cells: list[list] = table._cellvalues  # ty: ignore[missing-attribute]
+    header, row = cells[0], cells[1]
+    assert all(len(r) == len(header) for r in cells)
+    assert row[header.index("Flow Dir.")] == "reverse"
+    assert row[header.index("# Readings")] == 9
+    if expect_error_row:
+        assert "UOM" in cells[2][0]
+    else:
+        assert len(cells) == 2
+
+
+def test_generate_readings_timeline_relative_x_axis_is_seconds():
+    """Time relative to test start is charted in seconds (not the nanoseconds plotly would chart from a timedelta)"""
+    readings_df = pd.DataFrame(
+        {
+            "time_period_start": [
+                BASIS - timedelta(seconds=15),
+                BASIS + timedelta(seconds=45),
+                BASIS + timedelta(seconds=105),
+            ],
+            "scaled_value": [-16063, -10814, -5477],
+        }
+    )
+
+    with patch("cactus_orchestrator.reporting.run_reporting.fig_to_image") as mock_fig_to_image:
+        generate_readings_timeline(readings_df=readings_df, quantity="real power watt", base_timestamp=BASIS)
+
+    fig = mock_fig_to_image.call_args.kwargs["fig"]
+    assert list(fig.data[0].x) == [-15.0, 45.0, 105.0]
+    assert list(fig.data[0].y) == [-16063, -10814, -5477]
+    assert fig.layout.xaxis.title.text == "Time relative to test start (s)"
